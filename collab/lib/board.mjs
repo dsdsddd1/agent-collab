@@ -40,9 +40,12 @@ export class Board {
   }
   /** @param {...string} parts */
   path(...parts) { return location(this.root, ...parts); }
-  /** @param {string} who @param {boolean} [human] */
+  /** 管理员编号，没有就是 null。 */
+  get manager() { return this.team.manager ?? null; }
+  /** human 为 true 时，人和管理员也算有效身份。
+   * @param {string} who @param {boolean} [human] */
   member(who, human = true) {
-    if (!(human && who === 'human') && !this.team.members.includes(who)) refuse('身份或成员编号无效，请运行 node collab/cli.mjs prompt 查看成员，并指定正确编号');
+    if (!(human && (who === 'human' || who === this.manager)) && !this.team.members.includes(who)) refuse('身份或成员编号无效，请运行 node collab/cli.mjs prompt 查看成员，并指定正确编号');
     return who;
   }
   /** @param {'tasks'|'topics'} group @param {string} id @param {string} [file] */

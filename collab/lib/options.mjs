@@ -4,7 +4,7 @@ import path from 'node:path';
 import { command, read, refuse } from './files.mjs';
 
 export const usage = {
-  init: '<目录> --mode lead|peer --members <成员列表> [--lead <主控>] [--repo <仓库>] [--branch <主分支>] [--check <命令>] [--peer-reviews <批准数>]',
+  init: '<目录> --mode lead|peer --members <成员列表> [--lead <主控>] [--manager <管理员>] [--repo <仓库>] [--branch <主分支>] [--check <命令>] [--peer-reviews <批准数>]',
   prompt: '[编号]', status: '[--json]', next: '--me <编号> [--json]', wait: '--me <编号> [--timeout <秒>]', check: '[--json]',
   'task add': '--me <编号> --title <标题> --goal <目标> --paths <范围> --accept <验收标准> [--after <前置任务>] [--source <议题>]',
   'task edit': '<任务> --me <编号> [--title <标题>] [--goal <目标>] [--paths <范围>] [--accept <验收标准>] [--after <前置任务>]',

@@ -25,8 +25,8 @@ function copyTools(from,to) {
 
 /** @param {string} template @param {any} team */
 export function render(template, team) {
-  const conditions = {lead:team.mode === 'lead', peer:team.mode === 'peer', check:!!team.check_command};
-  const values = {...team, mode_name:modeName(team.mode), members:team.members.join(', ')};
+  const conditions = {lead:team.mode === 'lead', peer:team.mode === 'peer', check:!!team.check_command, manager:!!team.manager};
+  const values = {...team, mode_name:modeName(team.mode), members:team.members.join(', '), manager:team.manager ?? ''};
   /** @type {string[]} */
   const blocks = [];
   const output = [];
@@ -56,6 +56,15 @@ export function render(template, team) {
 }
 /** @param {string} root @param {any} team @param {string} member */
 export function prompt(root, team, member) {
+  if (member && member === team.manager) {
+    const cli = 'node "' + path.join(root,'collab','cli.mjs').split(path.sep).join('/') + '" ';
+    return ['你是这个协作团队的管理员，编号 ' + member + '。本队是' + modeName(team.mode) + '，成员 ' + team.members.join('、') + '。',
+      '团队文件夹：' + root,
+      '你的工作区是团队文件夹的上一级目录（' + path.dirname(root) + '）。先完整读一遍团队文件夹里的 AGENTS.md，重点是「管理员」一节。',
+      '你负责照看团队：查状态和检查结果、清理残留、把发给人的提问和交给人拍板的讨论转告我。不写代码、不领任务、不审查、不合并，也不改任何人的文件。',
+      '所有协作命令写成 ' + cli + '<命令> --me ' + member + '。先运行 ' + cli + 'next --me ' + member + '，照它列出的事做；没有新的事时运行 ' + cli + 'wait --me ' + member + ' --timeout 240。',
+      ...(team.mode === 'peer' ? ['这次的目标：（在这里写你要团队做的事）。先用 topic open 把它开成第一个讨论。'] : [])].join('\n');
+  }
   if (!team.members.includes(member)) refuse('未知成员，请运行 ' + command + 'prompt 查看完整名单');
   const role = team.mode === 'peer' ? '讨论成员，参与议题、领取任务并审查其他成员的交付' :
     member === team.lead ? '主控，负责拆任务、指派、审查和合并' : '执行成员，完成主控指派的任务';
@@ -70,11 +79,12 @@ export function prompt(root, team, member) {
 export function init(o) {
   if (!o.args[0]) refuse('请用 ' + command + 'init <目录> 指定团队文件夹');
   const root = path.resolve(o.args[0]);
-  const mode = o.need('mode'), members = csv(o.need('members')), lead = o.get('lead');
+  const mode = o.need('mode'), members = csv(o.need('members')), lead = o.get('lead'), manager = o.get('manager');
   if (mode === 'lead' && !lead) refuse('主控模式需要 --lead <编号>，请重新运行 init');
   if (mode === 'peer' && o.has('lead')) refuse('讨论模式没有主控，请去掉 --lead 后重新运行 init');
   if (lead && !members.includes(lead)) members.unshift(lead);
-  const team = {protocol:'agent-collab/1', mode, members, ...(lead ? {lead} : {}),
+  if (manager && (members.includes(manager) || manager === lead)) refuse('管理员不能同时是成员或主控，请给管理员另起一个编号');
+  const team = {protocol:'agent-collab/1', mode, members, ...(lead ? {lead} : {}), ...(manager ? {manager} : {}),
     main_branch:o.get('branch','main'), check_command:o.get('check') || null,
     peer_reviews:o.integer('peer-reviews', mode === 'lead' ? 0 : 1), created_at:now()};
   input('team',team);
@@ -102,7 +112,7 @@ export function init(o) {
       const actor = lead || 'human';
       git(main,'-c','user.name=' + actor,'-c','user.email=' + actor + '@agents.invalid','commit','--allow-empty','-m','初始化协作仓库');
     }
-    for (const dir of ['work','board/tasks','board/topics','board/locks',...members.concat('human').map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(root,dir),{recursive:true});
+    for (const dir of ['work','board/tasks','board/topics','board/locks',...members.concat('human',manager ? [manager] : []).map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(root,dir),{recursive:true});
     copyTools(source,path.join(root,'collab'));
     exclusive(path.join(root,'AGENTS.md'),render(read(path.join(source,'templates/AGENTS.md')),team));
     for (const name of ['CLAUDE.md','GEMINI.md']) exclusive(path.join(root,name),'@AGENTS.md\n');
@@ -116,5 +126,6 @@ export function init(o) {
   console.log('团队文件夹已建好：' + root + '\n');
   console.log('下面是每个成员的开工提示。打开各家 Agent，工作区选团队文件夹本身，关掉工具自带的工作树功能，再把对应的提示粘贴进去。找不到了就在团队文件夹里运行 ' + command + 'prompt 再看。\n');
   console.log(members.map(m => '===== ' + m + ' =====\n' + prompt(root,team,m)).join('\n\n'));
-  if (mode === 'peer') console.log('\n讨论模式可以先把目标开成第一个讨论（在团队文件夹里运行）：\n' + command + 'topic open --me human --title "<目标>" --question "<目标、约束和已知条件>"');
+  if (manager) console.log('\n===== ' + manager + '（管理员，工作区选团队文件夹的上一级目录）=====\n' + prompt(root,team,manager));
+  else if (mode === 'peer') console.log('\n讨论模式可以先把目标开成第一个讨论（在团队文件夹里运行）：\n' + command + 'topic open --me human --title "<目标>" --question "<目标、约束和已知条件>"');
 }

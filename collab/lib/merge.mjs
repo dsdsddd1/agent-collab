@@ -22,7 +22,7 @@ function recover(b,lock) {
 }
 /** @param {Board} b @param {string} who */
 export function unlock(b,who) {
-  if (who !== 'human') refuse('只有人能解锁，请由人运行 ' + command + 'unlock --me human');
+  if (who !== 'human' && who !== b.manager) refuse('只有人或管理员能解锁，请告诉人');
   const lock = optional(b.path('board/locks/merge.json'),'lock');
   if (!lock) { console.log('没有合并锁，不用解'); return; }
   recover(b,lock);
@@ -55,6 +55,11 @@ function tidy(b,t) {
 /** @param {Board} b @param {string} id @param {string} who */
 export function merge(b,id,who) {
   const t = b.task(id);
+  if (t.merged && who === b.manager) {
+    if (tidy(b,t)) console.log(id + ' 早已合并，工作树和分支已清理干净');
+    return;
+  }
+  if (who === b.manager) refuse('管理员不合并任务，只能对已合并的任务重跑清理');
   if (!b.canMerge(who,t.owner)) refuse((b.team.mode === 'lead' ? '主控模式只有主控 ' + b.team.lead : '讨论模式只有做这个任务的 ' + t.owner) + ' 或人能合并 ' + id + '，请运行 ' + command + 'next --me ' + who + ' 看你该做什么');
   if (!t.merged && t.state !== 'approved') refuse('当前提交未获足够批准，请运行 ' + command + 'status 并重新交付或审查');
   if (t.merged) {

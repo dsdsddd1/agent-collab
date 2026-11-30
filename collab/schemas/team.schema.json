@@ -13,6 +13,10 @@
       "enum": ["lead", "peer"]
     },
     "lead": { "$ref": "common.schema.json#/$defs/memberId" },
+    "manager": {
+      "description": "管理员：可选。负责查状态、清理残留、把发给人的事转告人；不写代码、不领任务、不审查、不合并。不能同时是成员。",
+      "$ref": "common.schema.json#/$defs/memberId"
+    },
     "members": {
       "type": "array",
       "minItems": 2,

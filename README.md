@@ -21,7 +21,35 @@ Node.js 20 以上，git 2.30 以上。Windows、macOS、Linux 都可以。日常
 
 ## 开始
 
-1. **建团队文件夹。** 在本工具的文件夹（`D:\t3\agent-collab`）里运行，路径换成你自己的：
+推荐让一个 Agent 当**管理员**：它替你建团队文件夹、生成开工提示、盯着进度、清理残留，有事再转告你。它自己不写代码、不领任务、不审查、不合并。
+
+### 方式一：让管理员来搭（推荐）
+
+1. 打开一个 Agent 当管理员，**工作区选团队文件夹要放的那个目录**（下面例子里是 `D:\work`），把下面这段改成你的情况后粘贴给它：
+
+   ```
+   你是一个多 Agent 协作团队的管理员，编号 mgr。
+   协作工具在 D:\t3\agent-collab，先读它的 README.md 和 collab/PROTOCOL.md。
+   请在 D:\work 下建团队文件夹 myproj-team：
+   - 模式：主控模式，主控 claude-1，成员 claude-1、codex-1、gemini-1
+   - 仓库：D:\work\myproj
+   - 检查命令：npm test
+   建法：node D:/t3/agent-collab/collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --manager mgr --repo D:/work/myproj --check "npm test"
+   建好后把每个成员的开工提示原样交给我，然后按团队文件夹里 AGENTS.md 的「管理员」一节照看团队。
+   ```
+
+   讨论模式把"模式"那行改成"讨论模式，成员 …"，命令里的 `--mode lead --lead claude-1` 换成 `--mode peer`，再在最后加一句"这次的目标：……，先把它开成第一个讨论"。
+
+2. 管理员会把每个成员的开工提示交给你。分别打开各家 Agent：
+   - **工作区选团队文件夹本身**（`D:\work\myproj-team`），不要选里面的 `main` 或 `work`；
+   - **关掉工具自带的工作树、分支功能**；
+   - 粘贴对应的开工提示。主控那份最后一行写上这次要做什么。
+
+3. 之后有成员要问你的问题、讨论定不下来要你拍板、或者出了它处理不了的问题，管理员会来找你。你把答复告诉它，它会照原意记下来。
+
+### 方式二：自己搭
+
+1. 在本工具的文件夹（`D:\t3\agent-collab`）里运行，路径换成你自己的：
 
    ```
    node collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --repo D:/work/myproj --check "npm test"
@@ -31,11 +59,9 @@ Node.js 20 以上，git 2.30 以上。Windows、macOS、Linux 都可以。日常
    - `--repo` 是要开发的仓库，不写就新建一个空仓库。团队会用它当前分支的已提交内容；还没提交的改动不会带过去。要用别的分支，加 `--branch <分支名>`。
    - `--check` 是每次交付和合并前必须通过的检查命令，不写就不跑。
    - 讨论模式把 `--mode lead --lead claude-1` 换成 `--mode peer`，可以加 `--peer-reviews 2` 要求两个人批准才能合并（默认 1）。
+   - 要配管理员就加 `--manager <编号>`，编号不能和成员重名。
 
-2. **把 Agent 拉进来。** 命令最后会打印每个成员的开工提示（找不到了就在团队文件夹里运行 `node collab/cli.mjs prompt` 再看）。分别打开各家 Agent：
-   - **工作区选团队文件夹本身**（`D:/work/myproj-team`），不要选里面的 `main` 或 `work`；
-   - **关掉工具自带的工作树、分支功能**；
-   - 粘贴对应的开工提示。主控那份最后一行写上这次要做什么。
+2. 命令最后会打印每个成员的开工提示（找不到了就在团队文件夹里运行 `node collab/cli.mjs prompt` 再看）。照方式一第 2 步把各家 Agent 拉进来。
 
    讨论模式下，可以先在团队文件夹里把目标开成第一个讨论：
 
@@ -44,17 +70,19 @@ Node.js 20 以上，git 2.30 以上。Windows、macOS、Linux 都可以。日常
    node collab/cli.mjs topic open --me human --title "要做什么" --question "目标、约束、已知条件"
    ```
 
-3. **看进度。** 在团队文件夹里运行 `node collab/cli.mjs status`，能看到每个任务做到哪、在等谁。某个 Agent 停下来了，就让它再运行一次 `next`。
+3. 看进度：在团队文件夹里运行 `node collab/cli.mjs status`，能看到每个任务做到哪、在等谁。某个 Agent 停下来了，就让它再运行一次 `next`。
 
-4. **需要你出面时。** 讨论到最后一轮还定不下来、有人把问题发给你、或者合并锁残留，`node collab/cli.mjs next --me human` 会列出要你处理的事和要运行的命令，照着做就行。
+4. 要你出面的事：`node collab/cli.mjs next --me human` 会列出发给你的提问和要你拍板的讨论，以及要运行的命令。合并锁残留之类的问题用 `node collab/cli.mjs check` 查。
 
-5. **把结果拿回原仓库。** 先用 `status` 确认任务都已合并，再运行（原仓库要干净，并且在同名分支上）：
+### 做完以后
 
-   ```
-   git -C D:/work/myproj pull D:/work/myproj-team/main <主分支名>
-   ```
+先用 `status` 确认任务都已合并，再把结果拿回原仓库（原仓库要干净，并且在同名分支上）：
 
-   拿回去之后，团队文件夹就可以删掉了。有任务进行时不要移动团队文件夹。
+```
+git -C D:/work/myproj pull D:/work/myproj-team/main <主分支名>
+```
+
+拿回去之后，团队文件夹就可以删掉了。有任务进行时不要移动团队文件夹。
 
 ## 团队文件夹里有什么
 

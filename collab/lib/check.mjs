@@ -40,9 +40,11 @@ export function check(root) {
   directory('board',['tasks','topics','drafts','locks'],['team.json']);
   inspect('board/team.json','team');
   const team = records.get('board/team.json');
-  const member = (who,human = true) => human && who === 'human' || !!team?.members.includes(who);
+  const manager = team?.manager ?? null;
+  const member = (who,human = true) => human && (who === 'human' || who === manager) || !!team?.members.includes(who);
+  if (manager && team.members.includes(manager)) error('board/team.json','管理员不能同时是成员');
   if (team?.mode === 'lead' && (!member(team.lead,false) || team.peer_reviews !== 0)) error('board/team.json','主控须为成员，主控模式 peer_reviews 须为 0');
-  directory('board/drafts',team ? [...team.members,'human'] : [],[],e => !team && e.isDirectory());
+  directory('board/drafts',team ? [...team.members,'human',...(manager ? [manager] : [])] : [],[],e => !team && e.isDirectory());
   const locks = directory('board/locks',[],['merge.json']);
   if (locks.some(e => e.name === 'merge.json')) inspect('board/locks/merge.json','lock');
   const lock = records.get('board/locks/merge.json');
@@ -98,7 +100,8 @@ export function check(root) {
       if (d.proposal && !messages.some(m => m.id === d.proposal && m.header.stance === 'propose')) error(where,'采纳的方案不存在');
       if (d.decided_by === 'consensus') {
         if (!won || consensus(t,messages,d.round) !== d.proposal) error(where,'投票不满足自动结论');
-      } else if (d.decided_by !== 'human' && (d.decided_by !== t.decider || !d.round)) error(where,'拍板身份或轮次不合法');
+      } else if (d.decided_by !== 'human' && !(d.decided_by === manager && automatic(t.decider) && d.round >= t.rounds) &&
+        (d.decided_by !== t.decider || !d.round)) error(where,'拍板身份或轮次不合法');
     }
   }
   for (const {name:id} of taskDirs) {
@@ -110,7 +113,7 @@ export function check(root) {
     if (task) {
       cards.set(id,task);
       if (task.id !== id) error(rel,'编号与目录不一致');
-      if (team && (!member(task.created_by) || team.mode === 'lead' && ![team.lead,'human'].includes(task.created_by))) error(rel,'建任务的人没有权限');
+      if (team && (!member(task.created_by) || task.created_by === manager || team.mode === 'lead' && ![team.lead,'human'].includes(task.created_by))) error(rel,'建任务的人没有权限');
       if (task.source && (!topics.has(task.source) || !records.has('board/topics/' + task.source + '/decision.json'))) error(rel,'来源议题缺失或尚无结论');
       if (!task.source && team?.mode === 'peer' && task.created_by !== 'human') error(rel,'成员建任务缺少来源');
     }
@@ -180,8 +183,9 @@ export function check(root) {
     const exists = work.some(e => e.isDirectory() && e.name === id);
     const registered = trees?.has(key);
     if (ended) {
-      const retry = done(id) ? 'merge ' + id : 'task cancel ' + id;
-      if (exists || registered || trees && invoke(main,['show-ref','--verify','--quiet',ref]).status === 0) warn(rel,'任务已结束，工作树或分支仍存在。可重试 ' + retry + (done(id) ? '' : '；取消任务会保留分支'));
+      // 取消的任务按规定保留分支，只有工作树残留才提醒。
+      const branchLeft = done(id) && trees && invoke(main,['show-ref','--verify','--quiet',ref]).status === 0;
+      if (exists || registered || branchLeft) warn(rel,(done(id) ? '任务已合并，工作树或分支没删掉' : '任务已取消，工作树没删掉') + '。处理掉占用后重新运行 ' + (done(id) ? 'merge ' : 'task cancel ') + id + ' 再清理');
     } else if (claim) {
       if (!exists || !registered || trees?.get(key) !== ref) error(rel,'任务工作树与 Git 登记或分支不符');
       if (exists && team && registered) attempt(rel,() => {

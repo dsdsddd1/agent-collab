@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { next, nextText, status, statusText } from './lib/agenda.mjs';
+import { actionKey, listText, next, nextText, status, statusText } from './lib/agenda.mjs';
 import { Board, taskId, topicId } from './lib/board.mjs';
 import { check } from './lib/check.mjs';
 import { command, describe, location, refuse, Refusal } from './lib/files.mjs';
@@ -37,7 +37,8 @@ async function run(argv) {
   }
   const b = new Board(root);
   if (o.action === 'prompt') {
-    console.log((o.args.length ? o.args : b.team.members).map(m => prompt(b.root,b.team,m)).join('\n\n'));
+    const everyone = [...b.team.members,...(b.manager ? [b.manager] : [])];
+    console.log((o.args.length ? o.args : everyone).map(m => prompt(b.root,b.team,m)).join('\n\n'));
     return 0;
   }
   if (o.action === 'status') {
@@ -46,16 +47,27 @@ async function run(argv) {
     return 0;
   }
   const me = b.member(o.need('me'));
-  if (o.action === 'next' || o.action === 'wait') {
+  if (o.action === 'next') {
+    const data = next(b,me);
+    console.log(o.has('json') ? JSON.stringify(data) : nextText(data));
+    return 0;
+  }
+  if (o.action === 'wait') {
+    // 只在出现开始等时还没有的待办时返回，已经知道的事不会反复把人叫醒。
     const end = Date.now() + o.integer('timeout',240) * 1000;
+    const seen = new Set(next(b,me).actions.map(actionKey));
     while (true) {
       const data = next(b,me);
-      if (o.action === 'next' || data.actions.length) {
-        console.log(o.has('json') ? JSON.stringify(data) : nextText(data));
+      const fresh = data.actions.filter(a => !seen.has(actionKey(a)));
+      if (fresh.length) {
+        console.log(o.has('json') ? JSON.stringify({...data,actions:fresh}) : '有新的待办：\n' + listText(fresh));
         return 0;
       }
       const left = end - Date.now();
-      if (left <= 0) { console.log('暂无'); return 2; }
+      if (left <= 0) {
+        console.log(o.has('json') ? JSON.stringify({...data,actions:[]}) : '没有新的待办' + (data.actions.length ? '。手上还有 ' + data.actions.length + ' 件没处理完：\n' + listText(data.actions) : '。'));
+        return 2;
+      }
       await sleep(Math.min(3000,left));
     }
   }

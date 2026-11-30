@@ -84,7 +84,9 @@ export function say(b,o,who) {
 /** @param {Board} b @param {Options} o @param {string} who */
 export function decide(b,o,who) {
   const t = b.topic(o.id());
-  if (who !== 'human' && (t.card.decider !== who || !t.completed)) refuse('只有人或已完成至少一轮的指定拍板人能拍板，请运行 ' + command + 'status');
+  const escalated = automatic(t.card.decider) && t.completed >= t.card.rounds;
+  const allowed = who === 'human' || (who === t.card.decider && t.completed > 0) || (who === b.manager && escalated);
+  if (!allowed) refuse(who === b.manager ? '管理员只能给轮数用完仍没结论的讨论记下人的决定，请运行 ' + command + 'status' : '只有人或已完成至少一轮的指定拍板人能拍板，请运行 ' + command + 'status');
   if (t.decision || settleQuietly(t)) refuse('已有结论，请查看 board/topics/' + t.id + '/decision.json');
   const choice = o.get('proposal'), summary = o.get('summary');
   if (!choice && !summary.trim()) refuse('请指定 --proposal <方案号> 或 --summary <结论>');

@@ -26,6 +26,7 @@ export function taskCard(b,o,who) {
   const add = o.action === 'task add';
   let id = add ? b.nextId('tasks') : o.id();
   const prev = add ? null : b.task(id);
+  if (add && who === b.manager) refuse('管理员不建任务；任务由' + (b.team.mode === 'lead' ? '主控' : '成员按讨论结论') + '来建');
   if (add && b.team.mode === 'lead' && !b.canMerge(who,null)) refuse('只有主控或人能创建任务，请联系主控执行 task add');
   if (prev && (closed(prev.state) || (who !== 'human' && who !== prev.card.created_by))) refuse('只有建任务的人或人能编辑未结束的任务，请运行 ' + command + 'status');
   const at = now();
@@ -81,7 +82,8 @@ export function cleanup(b,t,removeBranch) {
 }
 /** @param {Board} b @param {Task} t @param {string} who */
 export function cancel(b,t,who) {
-  if (t.merged || ![t.card.created_by,b.team.lead,'human'].includes(who)) refuse('只有建任务的人、主控或人能取消未合并任务，请查看 ' + command + 'status');
+  const retry = who === b.manager && t.state === 'cancelled';
+  if (t.merged || (!retry && ![t.card.created_by,b.team.lead,'human'].includes(who))) refuse('只有建任务的人、主控或人能取消未合并任务' + (who === b.manager ? '；管理员只能对已取消的任务重跑清理' : '') + '，请查看 ' + command + 'status');
   if (t.state !== 'cancelled') save(t.file('task.json'),'task',{...t.card,status:'cancelled',updated_at:now()});
   if (t.claim) cleanup(b,t,false);
   console.log('已取消 ' + t.id + '，已有任务分支会保留。');
@@ -91,6 +93,7 @@ export function claim(b,o,who) {
   const t = b.task(o.id());
   if (t.state !== 'open') refuse('任务已被领取或结束，请运行 ' + command + 'next --me ' + who);
   if (b.team.mode === 'lead' && (!b.canMerge(who,null) || !o.has('for'))) refuse('主控或人须用 claim ' + t.id + ' --for <成员> 指派');
+  if (who === b.manager) refuse('管理员不领取也不指派任务');
   if (b.team.mode === 'peer' && o.has('for') && who !== 'human') refuse('讨论模式成员只能自己领取，请去掉 --for');
   const member = b.member(o.get('for',who),false);
   checkDependencies(b,t);
