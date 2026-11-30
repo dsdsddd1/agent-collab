@@ -1,0 +1,84 @@
+# agent-collab
+
+让几个桌面端编程 Agent（Claude Code、Codex、Gemini CLI、Antigravity、Cursor 等）在同一个文件夹里合作开发同一个仓库，而且不把文件弄乱。
+
+有两种合作方式：
+
+- **主控模式**：一个 Agent 当主控，负责拆任务、指派、审查、合并；其他 Agent 只做分到自己手上的任务。
+- **讨论模式**：大家平级。先按轮次讨论，全员同意（或按你定的规则）才算定下来；然后各自领任务，互相审查，做的人自己合并。
+
+## 怎么做到不乱
+
+- 每个任务有一份独立的代码目录和分支（git 工作树），只有领到任务的 Agent 能改，而且只能改任务卡上允许的那些文件，越界交不上去。
+- 主分支只有合并命令能动：一次只合并一个，合进去先跑检查，有冲突或检查不过就自动撤销，主分支回到原样。
+- 任务、进度、审查、讨论这些协作记录放在仓库外面，每个文件只有一个人写，谁也覆盖不了谁。
+- `check` 一条命令查出多余的文件、越界的改动、格式不对的记录和没清理干净的工作树。
+- 你原来的仓库不会被动到：团队在自己的副本里干活，做完由你决定要不要拿回去。
+
+## 需要什么
+
+Node.js 20 以上，git 2.30 以上。Windows、macOS、Linux 都可以。日常使用不用装任何依赖。
+
+## 开始
+
+1. **建团队文件夹。** 在本工具的文件夹（`D:\t3\agent-collab`）里运行，路径换成你自己的：
+
+   ```
+   node collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --repo D:/work/myproj --check "npm test"
+   ```
+
+   - `--members` 是成员编号，自己起，建议用"工具名-序号"。
+   - `--repo` 是要开发的仓库，不写就新建一个空仓库。团队会用它当前分支的已提交内容；还没提交的改动不会带过去。要用别的分支，加 `--branch <分支名>`。
+   - `--check` 是每次交付和合并前必须通过的检查命令，不写就不跑。
+   - 讨论模式把 `--mode lead --lead claude-1` 换成 `--mode peer`，可以加 `--peer-reviews 2` 要求两个人批准才能合并（默认 1）。
+
+2. **把 Agent 拉进来。** 命令最后会打印每个成员的开工提示（找不到了就在团队文件夹里运行 `node collab/cli.mjs prompt` 再看）。分别打开各家 Agent：
+   - **工作区选团队文件夹本身**（`D:/work/myproj-team`），不要选里面的 `main` 或 `work`；
+   - **关掉工具自带的工作树、分支功能**；
+   - 粘贴对应的开工提示。主控那份最后一行写上这次要做什么。
+
+   讨论模式下，可以先在团队文件夹里把目标开成第一个讨论：
+
+   ```
+   cd D:/work/myproj-team
+   node collab/cli.mjs topic open --me human --title "要做什么" --question "目标、约束、已知条件"
+   ```
+
+3. **看进度。** 在团队文件夹里运行 `node collab/cli.mjs status`，能看到每个任务做到哪、在等谁。某个 Agent 停下来了，就让它再运行一次 `next`。
+
+4. **需要你出面时。** 讨论到最后一轮还定不下来、有人把问题发给你、或者合并锁残留，`node collab/cli.mjs next --me human` 会列出要你处理的事和要运行的命令，照着做就行。
+
+5. **把结果拿回原仓库。** 先用 `status` 确认任务都已合并，再运行（原仓库要干净，并且在同名分支上）：
+
+   ```
+   git -C D:/work/myproj pull D:/work/myproj-team/main <主分支名>
+   ```
+
+   拿回去之后，团队文件夹就可以删掉了。有任务进行时不要移动团队文件夹。
+
+## 团队文件夹里有什么
+
+```
+myproj-team/
+├─ AGENTS.md    协作规则（CLAUDE.md、GEMINI.md 指向它，各家 Agent 都会自动读到）
+├─ collab/      协作工具和协议
+├─ main/        主仓库，只有合并命令能改
+├─ work/T-001/  每个任务一份独立的代码目录
+└─ board/       任务、进度、审查、讨论记录
+```
+
+## 更多
+
+- 协议全文：[collab/PROTOCOL.md](collab/PROTOCOL.md)
+- 各类协作文件的格式：[collab/schemas/](collab/schemas/)
+- 给 Agent 的规则模板：[collab/templates/AGENTS.md](collab/templates/AGENTS.md)
+
+## 开发
+
+只在修改本工具时需要：
+
+```
+npm ci
+npm run typecheck
+npm test
+```
