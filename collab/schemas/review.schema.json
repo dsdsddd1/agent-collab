@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "review.schema.json",
+  "title": "board/tasks/<任务号>/review-<审查人>.json：审查意见",
+  "description": "每个审查人一个文件，只有本人写，整份替换。只对 head 这个提交有效：分支有了新提交，旧意见自动作废。",
+  "type": "object",
+  "required": ["task", "reviewer", "verdict", "head", "notes", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "reviewer": { "$ref": "common.schema.json#/$defs/actorId" },
+    "verdict": {
+      "description": "approve：可以合并；changes：要改。",
+      "enum": ["approve", "changes"]
+    },
+    "head": { "$ref": "common.schema.json#/$defs/sha" },
+    "notes": { "$ref": "common.schema.json#/$defs/optionalText" },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  },
+  "if": { "properties": { "verdict": { "const": "changes" } } },
+  "then": { "properties": { "notes": { "minLength": 1 } } }
+}

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "progress.schema.json",
+  "title": "board/tasks/<任务号>/progress.json：进度",
+  "description": "只有领取人写，整份替换。",
+  "type": "object",
+  "required": ["task", "member", "state", "head", "summary", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "member": { "$ref": "common.schema.json#/$defs/memberId" },
+    "state": {
+      "description": "working：在做；blocked：卡住了，在等回复；ready：做完了，等审查。",
+      "enum": ["working", "blocked", "ready"]
+    },
+    "head": {
+      "description": "交付时任务分支的提交。ready 时必填。",
+      "oneOf": [
+        { "$ref": "common.schema.json#/$defs/sha" },
+        { "type": "null" }
+      ]
+    },
+    "summary": { "$ref": "common.schema.json#/$defs/optionalText" },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "state": { "const": "ready" } } },
+      "then": { "properties": { "head": { "$ref": "common.schema.json#/$defs/sha" }, "summary": { "minLength": 1 } } }
+    },
+    {
+      "if": { "properties": { "state": { "const": "blocked" } } },
+      "then": { "properties": { "summary": { "minLength": 1 } } }
+    }
+  ]
+}

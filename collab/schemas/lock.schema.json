@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "lock.schema.json",
+  "title": "board/locks/merge.json：合并锁",
+  "description": "合并前排他新建，合并结束（成功或失败）就删掉。同一时间只有一个人能合并。",
+  "type": "object",
+  "required": ["member", "task", "pid", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "member": { "$ref": "common.schema.json#/$defs/actorId" },
+    "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "pid": {
+      "description": "持锁的进程号，方便判断锁是不是残留的。",
+      "type": "integer",
+      "minimum": 0
+    },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  }
+}

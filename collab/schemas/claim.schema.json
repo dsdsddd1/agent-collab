@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "claim.schema.json",
+  "title": "board/tasks/<任务号>/claim.json：领取记录",
+  "description": "排他新建，只建一次，不改。存在就表示任务已被领取。",
+  "type": "object",
+  "required": ["task", "member", "by", "branch", "base", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "member": {
+      "description": "做这个任务的成员。",
+      "$ref": "common.schema.json#/$defs/memberId"
+    },
+    "by": {
+      "description": "谁执行的领取：主控模式是主控或 human，讨论模式是成员本人或 human。",
+      "$ref": "common.schema.json#/$defs/actorId"
+    },
+    "branch": { "$ref": "common.schema.json#/$defs/taskBranch" },
+    "base": {
+      "description": "建分支时主分支的提交。",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "agent-collab",
+  "version": "1.0.0",
+  "description": "多个桌面端编程 Agent 用 git 工作树在同一个文件夹里协作的协议、格式和命令行工具",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "collab": "collab/cli.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}

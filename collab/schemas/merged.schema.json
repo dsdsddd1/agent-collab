@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "merged.schema.json",
+  "title": "board/tasks/<任务号>/merged.json：合并记录",
+  "description": "合并人排他新建，只建一次，不改。",
+  "type": "object",
+  "required": ["task", "merged_by", "head", "commit", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "merged_by": { "$ref": "common.schema.json#/$defs/actorId" },
+    "head": {
+      "description": "被合并的任务分支提交。",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "commit": {
+      "description": "主分支上的合并提交。",
+      "$ref": "common.schema.json#/$defs/sha"
+    },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  }
+}

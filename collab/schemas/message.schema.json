@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "message.schema.json",
+  "title": "board/topics/<议题号>/r<轮>-<编号>.md 的文件头",
+  "description": "讨论里的一条发言。Markdown 文件，开头是 --- 包起来的文件头，每行 key: value；下面是正文。轮次和发言人在文件名里。排他新建，只建一次，不改。",
+  "type": "object",
+  "required": ["stance"],
+  "additionalProperties": false,
+  "properties": {
+    "stance": {
+      "description": "propose：提出方案（这条发言本身就是方案，方案号是文件名）；support：支持某个方案；object：反对某个方案，正文写理由和改法；pass：本轮弃权。",
+      "enum": ["propose", "support", "object", "pass"]
+    },
+    "on": {
+      "description": "support、object 必填，指向要表态的方案；propose 可选，表示修订哪个方案。",
+      "$ref": "common.schema.json#/$defs/proposalId"
+    }
+  },
+  "if": { "properties": { "stance": { "enum": ["support", "object"] } } },
+  "then": { "required": ["on"] },
+  "else": {
+    "if": { "properties": { "stance": { "const": "pass" } } },
+    "then": { "not": { "required": ["on"] } }
+  }
+}

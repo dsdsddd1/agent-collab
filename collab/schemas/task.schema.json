@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "task.schema.json",
+  "title": "board/tasks/<任务号>/task.json：任务卡",
+  "description": "建任务的人写，之后也只有他（或 human）能改，整份替换。",
+  "type": "object",
+  "required": ["id", "title", "goal", "paths", "accept", "after", "source", "status", "created_by", "created_at", "updated_at"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/taskId" },
+    "title": { "$ref": "common.schema.json#/$defs/title" },
+    "goal": {
+      "description": "要做成什么、为什么。",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "paths": {
+      "description": "允许改动的文件范围。改动超出范围，交付和检查都会拒绝。",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/pathGlob" }
+    },
+    "accept": {
+      "description": "验收标准，每条一句。",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "common.schema.json#/$defs/text" }
+    },
+    "after": {
+      "description": "这些任务合并后才能领取本任务。",
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/taskId" }
+    },
+    "source": {
+      "description": "依据哪个讨论的结论建的任务。讨论模式下成员建任务必须填；主控和 human 可以是 null。",
+      "oneOf": [
+        { "$ref": "common.schema.json#/$defs/topicId" },
+        { "type": "null" }
+      ]
+    },
+    "status": {
+      "description": "open：有效；cancelled：已取消。进行到哪一步不记在这里，由其他文件推出来。",
+      "enum": ["open", "cancelled"]
+    },
+    "created_by": { "$ref": "common.schema.json#/$defs/actorId" },
+    "created_at": { "$ref": "common.schema.json#/$defs/time" },
+    "updated_at": { "$ref": "common.schema.json#/$defs/time" }
+  }
+}

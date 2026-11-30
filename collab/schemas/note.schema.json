@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "note.schema.json",
+  "title": "board/tasks/<任务号>/notes/<时间>-<编号>.md 的文件头",
+  "description": "任务里的提问、回复和说明。Markdown 文件，开头是 --- 包起来的文件头，每行 key: value；下面是正文。写的人就是文件名里的编号，时间也在文件名里。排他新建，只建一次，不改。",
+  "type": "object",
+  "required": ["kind"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": {
+      "description": "question：提问，收件人要回复；answer：回复；info：说明，不用回。",
+      "enum": ["question", "answer", "info"]
+    },
+    "to": {
+      "description": "收件人。不写时：主控模式给主控，讨论模式给建任务的人。",
+      "$ref": "common.schema.json#/$defs/actorId"
+    }
+  }
+}

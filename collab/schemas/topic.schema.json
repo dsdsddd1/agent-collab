@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "topic.schema.json",
+  "title": "board/topics/<议题号>/topic.json：议题",
+  "description": "发起人排他新建，只建一次，不改。",
+  "type": "object",
+  "required": ["id", "title", "question", "participants", "rounds", "decider", "context", "opened_by", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "$ref": "common.schema.json#/$defs/topicId" },
+    "title": { "$ref": "common.schema.json#/$defs/title" },
+    "question": {
+      "description": "要回答的问题、约束和已知条件。",
+      "$ref": "common.schema.json#/$defs/text"
+    },
+    "participants": {
+      "type": "array",
+      "minItems": 2,
+      "uniqueItems": true,
+      "items": { "$ref": "common.schema.json#/$defs/memberId" }
+    },
+    "rounds": {
+      "description": "最多讨论几轮。",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9
+    },
+    "decider": {
+      "description": "all：本轮全员支持同一方案才算定；majority：本轮过半数参与者支持同一方案、且本轮没人反对它就算定；成员编号或 human：由这个人拍板。",
+      "anyOf": [
+        { "enum": ["all", "majority"] },
+        { "$ref": "common.schema.json#/$defs/actorId" }
+      ]
+    },
+    "context": {
+      "description": "参与者发言前要读的材料：相对团队文件夹的路径，或一句说明。",
+      "type": "array",
+      "items": { "$ref": "common.schema.json#/$defs/text" }
+    },
+    "opened_by": { "$ref": "common.schema.json#/$defs/actorId" },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  }
+}

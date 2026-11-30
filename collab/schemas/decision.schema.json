@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "decision.schema.json",
+  "title": "board/topics/<议题号>/decision.json：结论",
+  "description": "排他新建，只建一次，不改。达成一致时由命令自动写；由人拍板时由拍板的人写。",
+  "type": "object",
+  "required": ["topic", "decided_by", "proposal", "round", "summary", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "topic": { "$ref": "common.schema.json#/$defs/topicId" },
+    "decided_by": {
+      "description": "consensus：按 all 或 majority 规则自动得出；否则是拍板的人。",
+      "anyOf": [
+        { "const": "consensus" },
+        { "$ref": "common.schema.json#/$defs/actorId" }
+      ]
+    },
+    "proposal": {
+      "description": "采纳的方案号；拍板的人不采纳任何已有方案时为 null，并在 summary 里写清结论。",
+      "oneOf": [
+        { "$ref": "common.schema.json#/$defs/proposalId" },
+        { "type": "null" }
+      ]
+    },
+    "round": {
+      "description": "得出结论时已经完整结束的轮数。",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9
+    },
+    "summary": { "$ref": "common.schema.json#/$defs/optionalText" },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  },
+  "if": { "properties": { "proposal": { "type": "null" } } },
+  "then": { "properties": { "summary": { "minLength": 1 } } }
+}
