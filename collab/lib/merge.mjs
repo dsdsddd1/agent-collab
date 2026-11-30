@@ -109,5 +109,8 @@ export function merge(b,id,who) {
     save(t.file('merged.json'),'merged',{task:id,merged_by:mergedBy,head:sha,commit:head(b.main),at:now()},true);
     console.log('已合并 ' + id + ' 到 ' + b.team.main_branch + '，提交 ' + head(b.main));
     if (tidy(b,t)) console.log('工作树 work/' + id + ' 和分支 collab/' + id + ' 已删除');
-  } finally { if (!keepLock) fs.rmSync(file,{force:true}); }
+  } finally {
+    // 只删自己的锁：人中途解锁后别人可能已经拿了新锁。
+    if (!keepLock && optional(file,'lock')?.pid === process.pid) fs.rmSync(file,{force:true});
+  }
 }
