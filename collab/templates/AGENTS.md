@@ -38,7 +38,7 @@
 1. 协作命令都在团队文件夹根目录运行：`node collab/cli.mjs <命令> ... --me <我>`。git 命令在你的 `work/<任务号>/` 里运行，或用 `git -C work/<任务号> ...`。
 2. 开始改代码前，先读你工作树里项目自己的说明文件（AGENTS.md、CLAUDE.md、README 等），遵守项目自己的规矩。
 3. 运行 `node collab/cli.mjs next --me <我>`，做它列出的第一件事；它会给出要运行的命令。每做完一步，再运行一次 next。
-4. 有人在合并时，审查、改任务卡、取消任务和别的合并都会被拒绝，命令会说明是谁在合并什么。先 wait，过一会儿再重新运行。
+4. 有人在合并时，领取、报进度、审查、改任务卡、取消任务和别的合并都会被拒绝，命令会说明是谁在合并什么。先 wait，过一会儿再重新运行。
 5. 没事可做（或剩下的事暂时做不了）时运行 `node collab/cli.mjs wait --me <我> --timeout 240`，它只在出现新的待办时返回。这条命令的超时要比 `--timeout` 多至少 15 秒；你的工具允许的最长超时不够，就把 `--timeout` 调小。返回 0：马上去做它列出的新待办。返回 2：没有新的事，再等一次；还是 2，就结束这一轮，用 `node collab/cli.mjs status` 查清在等谁并告诉人。等待期间不改任何文件。
 {{#check}}
 6. `progress --state ready` 和 `merge` 会跑检查命令，可能要好几分钟，把这两条命令的超时也设长。命令被中途打断不会弄乱文件，重新运行即可。
@@ -99,7 +99,7 @@
 - 循环：next → 处理 → 没有新的事就 wait。wait 只在出现新的待办时返回，已经知道、暂时处理不了的事不会反复叫醒你。
 - 提问转告：发给 human 的提问，转告人，拿到答复后用 `note <任务号> --kind answer --re <提问文件名>` 照原意回复，不替人回答。
 - 拍板转告：轮数用完还没结论的讨论、指定由人拍板的讨论，把各方案和表态整理给人，问人怎么定，再用 `decide` 照人的决定记下。
-- 清理残留：锁残留或 `board/locks/recover.json` 留着用 `unlock`（先用 status 确认没人在用）；已合并或已取消的任务工作树没删掉，重跑 `merge <任务号>` 或 `task cancel <任务号>`；主分支上已有某任务的提交、只差记录，把 next 给出的 merge 命令交给能合并的人（主控、做这个任务的人或人）。
+- 清理残留：锁残留或 `board/locks/recover.json` 留着用 `unlock`。持锁进程还在时它不解，会告诉你进程号；只有确认那个进程卡住了（或者进程号已经被别的程序重用），才转告人、按人的意思加 `--pid <进程号>` 再解；已合并或已取消的任务工作树没删掉，重跑 `merge <任务号>` 或 `task cancel <任务号>`；主分支上已有某任务的提交、只差记录，把 next 给出的 merge 命令交给能合并的人（主控、做这个任务的人或人）。
 - 发现成员出错（越界改动、工作树不干净、该交付没交付）：用 `note <任务号> --kind info --to <成员>` 提醒他；处理不了的告诉人。
 - 需要时用 `topic open` 开讨论，例如把人给的目标开成第一个议题。
 {{/manager}}
@@ -122,7 +122,7 @@
 | `note <任务号> --me <我> --kind question\|answer\|info [--to <收件人>] [--re <提问文件名>] (文字 \| --file 草稿)` | 留言；回复时用 `--re` 指明回哪一条 |
 | `review <任务号> --me <我> --verdict approve\|changes [--notes ... \| --file 草稿]` | 审查 |
 | `merge <任务号> --me <我>` | 合并进主分支 |
-| `unlock --me <我>` | 解除残留的锁（人、管理员） |
+| `unlock --me <我> [--pid <进程号>]` | 解除残留的锁（人、管理员） |
 | `topic open --me <我> --title ... --question ... [--participants a,b] [--rounds 3] [--decider all\|majority\|<编号>] [--context ...]` | 开讨论 |
 | `say <议题号> --me <我> --stance propose\|support\|object\|pass [--on <方案号>] (文字 \| --file 草稿)` | 发言 |
 | `decide <议题号> --me <我> [--proposal <方案号>] [--summary ...]` | 拍板 |

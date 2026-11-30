@@ -90,7 +90,7 @@ export function init(o) {
     main_branch:o.get('branch','main'), check_command:o.get('check') || null,
     peer_reviews:o.integer('peer-reviews', mode === 'lead' ? 0 : 1), created_at:now()};
   /** @param {string} name */
-  const reserved = name => { if (/^collab(\/|$)/.test(name)) refuse('主分支不能叫 collab 或以 collab/ 开头（任务分支用这个前缀），请用 --branch 换一个分支，或先在源仓库里改名'); };
+  const reserved = name => { if (/^collab(\/|$)/i.test(name)) refuse('主分支不能叫 collab 或以 collab/ 开头（不分大小写；任务分支用这个前缀），请用 --branch 换一个分支，或先在源仓库里改名'); };
   reserved(team.main_branch);
   input('team',team);
   if (mode === 'lead' && team.peer_reviews !== 0) refuse('主控模式的 --peer-reviews 必须为 0，请重新运行 init');

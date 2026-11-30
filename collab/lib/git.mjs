@@ -84,15 +84,17 @@ export function worktrees(main) {
 export const noHooks = root => ['-c', 'core.hooksPath=' + path.join(root, 'board', 'locks', '.no-hooks')];
 /** 主分支上这个任务的合并提交（上次合并在快进之后、写记录之前被打断时会有）。
  * 只找领取之后（base 之后）的提交，以前别的团队在这个仓库里留下的同号提交不算。
+ * 尾注按协议的写法认（冒号分隔），不受用户 trailer.* 设置影响。
  * @param {string} main @param {string} mainBranch @param {string} id @param {string} base
- * @returns {{commit:string,head:string}|null} */
+ * @returns {{commit:string,head:string,by:string}|null} */
 export function published(main, mainBranch, id, base) {
-  const out = git(main, 'log', '-F', '--grep=Collab-Task: ' + id,
-    '--format=%H%x00%(trailers:key=Collab-Task,valueonly,separator=)%x00%(trailers:key=Collab-Head,valueonly,separator=)%x00',
+  const field = key => '%(trailers:key=' + key + ',valueonly,separator=)%x00';
+  const out = git(main, '-c', 'trailer.separators=:', 'log', '-F', '--grep=Collab-Task: ' + id,
+    '--format=%H%x00' + field('Collab-Task') + field('Collab-Head') + field('Collab-Merged-By'),
     base + '..refs/heads/' + mainBranch, '--');
   for (const row of out.split('\n')) {
-    const [commit, task, head] = row.split('\0').map(x => x.trim());
-    if (commit && task === id && /^[0-9a-f]{40,64}$/.test(head)) return {commit, head};
+    const [commit, task, head, by] = row.split('\0').map(x => x.trim());
+    if (commit && task === id && /^[0-9a-f]{40,64}$/.test(head)) return {commit, head, by};
   }
   return null;
 }

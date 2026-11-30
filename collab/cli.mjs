@@ -80,14 +80,14 @@ async function run(argv) {
       case 'task edit': return hold(b,me,o.id(),'edit',() => taskCard(b,o,me));
       case 'task cancel': return cancel(b,o.id(),me);
       case 'claim': return claim(b,o,me);
-      case 'progress': return progress(b,b.task(o.id()),o,me);
+      case 'progress': return progress(b,o.id(),o,me);
       case 'note': return note(b,b.task(o.id()),o,me);
       case 'review': return hold(b,me,o.id(),'review',() => review(b,b.task(o.id()),o,me));
       case 'merge': return merge(b,o.id(),me);
       case 'topic open': return openTopic(b,o,me);
       case 'say': return say(b,o,me);
       case 'decide': return decide(b,o,me);
-      case 'unlock': return unlock(b,me);
+      case 'unlock': return unlock(b,me,o.has('pid') ? o.integer('pid',0) : null);
     }
   };
   if (!['unlock','topic open','task add'].includes(o.action)) {

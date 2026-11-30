@@ -317,7 +317,7 @@ test('取消任务先落盘，拒绝删除脏工作树，重试保留提交分�
   f.no('task','edit',one,'--me','aa','--title','复活');
   assert.equal(f.status().tasks[0].state,'cancelled');
 });
-test('人和管理员解锁：不管持锁进程在不在都能解，连同临时目录和内容损坏的锁',t => {
+test('人和管理员解锁：持锁进程还在时要指明进程号才解，连同临时目录和内容损坏的锁',t => {
   const f = environment(t); f.init(); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
   const rel = 'board/locks/merge.json';
   f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:new Date().toISOString()});
@@ -326,7 +326,11 @@ test('人和管理员解锁：不管持锁进程在不在都能解，连同临�
   assert.match(f.no('review',one,'--me','aa','--verdict','changes','--notes','x'),/正在合并/);
   assert.match(f.no('task','edit',one,'--me','aa','--title','改名'),/正在合并/);
   assert.match(f.no('task','cancel',one,'--me','aa'),/正在合并/);
-  assert.match(f.ok('unlock','--me','human'),/已解除/);
+  assert.match(f.no('unlock','--me','human'),new RegExp('--pid ' + process.pid));
+  assert.ok(fs.existsSync(f.loc(rel)),'没指明进程号就不解');
+  assert.ok(!fs.existsSync(f.loc('board/locks/recover.json')),'清理标记用完就删');
+  f.no('unlock','--me','human','--pid','1');
+  assert.match(f.ok('unlock','--me','human','--pid',String(process.pid)),/已解除/);
   assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('work/.merge-T-001-7')));
   assert.match(f.ok('unlock','--me','human'),/不用解/);
   f.write(rel,'');
@@ -471,6 +475,7 @@ test('合并跑检查的临时目录不跑项目自带的 git 钩子',t => {
 test('删工作树前自己查未跟踪文件，不受用户设置影响；主分支不能用 collab 前缀；任务分支已存在就不领；领取失败只删这次建的；建队失败目录回到空的',t => {
   const f = environment(t);
   assert.match(f.no('init',f.root,'--mode','peer','--members','aa,bb','--branch','collab/main'),/collab/);
+  assert.match(f.no('init',f.root,'--mode','peer','--members','aa,bb','--branch','Collab/T-001'),/collab/);
   const repo = path.join(f.dir,'source'); fs.mkdirSync(repo);
   f.git(repo,'init','-b','collab/x'); f.git(repo,'-c','user.name=s','-c','user.email=s@s.invalid','commit','--allow-empty','-m','源');
   assert.match(f.no('init',f.root,'--mode','peer','--members','aa,bb','--repo',repo),/collab/);
@@ -532,15 +537,20 @@ test('主分支上已有任务提交只差记录：不能取消，check 报出�
   f.git(main,...as,'commit','--allow-empty','-qm','以前团队的合并','-m','Collab-Task: T-002\nCollab-Head: ' + 'a'.repeat(40));
   f.assign(one); const sha = f.commit(one,'x','x'); f.ready(one); f.approve(one);
   const tree = f.git(main,'merge-tree','--write-tree','HEAD',sha).split('\n')[0];
-  const c = f.git(main,...as,'commit-tree',tree,'-p','HEAD','-m','T-001：任务','-m','Collab-Task: T-001\nCollab-Head: ' + sha);
+  const c = f.git(main,...as,'commit-tree',tree,'-p','HEAD','-m','T-001：任务','-m','Collab-Task: T-001\nCollab-Head: ' + sha + '\nCollab-Merged-By: aa');
   f.git(main,'merge','--ff-only','-q',c);
+  f.git(main,'config','trailer.separators','=');
   assert.match(f.no('task','cancel',one,'--me','aa'),/补上记录/);
+  assert.match(f.no('task','edit',one,'--me','aa','--paths','other'),/补上记录/);
+  assert.match(f.no('review',one,'--me','aa','--verdict','changes','--notes','晚了'),/补上记录/);
+  assert.match(f.no('progress',one,'--me','bb','--state','working'),/补上记录/);
   assert.ok(!fs.existsSync(f.loc('board/tasks',one,'cancelled.json')));
   assert.ok(JSON.parse(f.raw('check','--json').stdout).errors.some(e => /补上记录/.test(e.message)));
   assert.ok(f.next('mgr').some(a => a.kind === 'problem' && a.command.includes('merge T-001 --me')));
   f.writeJson('board/tasks/' + one + '/cancelled.json',{task:one,by:'aa',at:new Date().toISOString()});
-  assert.match(f.merge(one),/已合并 T-001/);
+  assert.match(f.ok('merge',one,'--me','human'),/已合并 T-001/);
   assert.equal(f.json('board/tasks/' + one + '/merged.json').commit,c);
+  assert.equal(f.json('board/tasks/' + one + '/merged.json').merged_by,'aa','补记录时保留原来的合并人');
   assert.equal(f.status().tasks[0].state,'merged','主分支上的事实为准');
   const report = JSON.parse(f.ok('check','--json'));
   assert.deepEqual(report.errors,[]); assert.ok(report.warnings.some(w => /按已合并算/.test(w.message)));
@@ -593,4 +603,33 @@ test('回复用 re 指明回哪一条；取消人要有权限；指定由人拍�
   assert.ok(relay); assert.match(relay.text,/指定由人拍板/);
   f.ok('decide',d,'--me','mgr','--proposal','r01-aa');
   f.ok('check');
+});
+test('锁：一群人同时审查都能成功，不会把刚放开的锁当成损坏；清理标记孤零零留着时一律拒绝，status 能看到',async t => {
+  const f = environment(t);
+  f.ok('init',f.root,'--mode','peer','--members','aa,bb,cc,dd,ee','--peer-reviews','4');
+  f.add('x','human'); f.ok('claim',one,'--me','aa'); f.commit(one,'x','x'); f.ready(one,'aa');
+  const reviews = await Promise.all(['bb','cc','dd','ee'].map(w => f.race('review',one,'--me',w,'--verdict','approve')));
+  assert.deepEqual(reviews.map(r => r.code),[0,0,0,0],JSON.stringify(reviews));
+  assert.equal(f.status().tasks[0].state,'approved');
+  const exited = Number(f.proc(process.execPath,['-p','process.pid']).stdout.trim());
+  f.writeJson('board/locks/recover.json',{member:'bb',task:one,action:'recover',pid:exited,worktree:null,at:new Date().toISOString()});
+  assert.match(f.no('merge',one,'--me','aa'),/recover\.json/);
+  assert.match(f.no('review',one,'--me','bb','--verdict','approve'),/recover\.json/);
+  assert.match(f.ok('status'),/清理标记/);
+  assert.equal(JSON.parse(f.ok('status','--json')).recover_marker.pid,exited);
+  assert.match(f.ok('unlock','--me','human'),/recover\.json/);
+  f.merge(one,'aa'); f.ok('check');
+});
+test('领取放进锁里：领取和取消同时来只会有一个说了算；同一个成员同时领两个只成一个',async t => {
+  const f = environment(t); f.init('peer'); f.add('a','human'); f.add('b','human'); f.add('c','human');
+  const [took,dropped] = /** @type {{code:number,out:string}[]} */ (await Promise.all([f.race('claim',one,'--me','aa'),f.race('task','cancel',one,'--me','human')]));
+  assert.equal(dropped.code,0,dropped.out);
+  if (took.code === 0) assert.ok(!fs.existsSync(f.loc('work',one)),'先领后取消：取消把工作树清掉了');
+  else assert.match(took.out,/已被领取或结束/);
+  assert.equal(f.status().tasks[0].state,'cancelled');
+  const both = /** @type {{code:number,out:string}[]} */ (await Promise.all([f.race('claim',two,'--me','bb'),f.race('claim','T-003','--me','bb')]));
+  assert.deepEqual(both.map(r => r.code).sort(),[0,1],JSON.stringify(both));
+  assert.match(both.find(r => r.code === 1)?.out ?? '',/还没交付/);
+  const report = JSON.parse(f.ok('check','--json'));
+  assert.deepEqual(report,{errors:[],warnings:[]});
 });

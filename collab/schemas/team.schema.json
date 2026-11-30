@@ -24,12 +24,12 @@
       "items": { "$ref": "common.schema.json#/$defs/memberId" }
     },
     "main_branch": {
-      "description": "主分支名。不能是 collab 或以 collab/ 开头：任务分支用这个前缀。",
+      "description": "主分支名。不能是 collab 或以 collab/ 开头，不分大小写：任务分支用这个前缀，Windows 上大小写不同的分支名会撞在一起。",
       "type": "string",
       "minLength": 1,
       "maxLength": 100,
       "pattern": "^[A-Za-z0-9._/-]+$",
-      "not": { "pattern": "^collab(/|$)" }
+      "not": { "pattern": "^[Cc][Oo][Ll][Ll][Aa][Bb](/|$)" }
     },
     "check_command": {
       "description": "交付和合并前要通过的检查命令。合并时在全新检出的临时目录里跑，要自带安装依赖，例如 npm ci && npm test。null 表示不跑。",

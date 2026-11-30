@@ -181,7 +181,8 @@ export function check(root) {
   }
   for (const [name,l] of [['merge.json',lock],['recover.json',marker]]) {
     // 管理员只会为重跑取消清理、或顺手清理残留锁拿锁，不合并、不审查、不改任务卡。
-    if (l && (!cards.has(l.task) || team && (!member(l.member) || l.member === manager && !['cancel','recover'].includes(l.action)))) error('board/locks/' + name,'锁引用未知任务或成员，或者是管理员拿锁去做它不该做的事');
+    const known = l && (l.task === null ? l.action === 'recover' : cards.has(l.task));
+    if (l && (!known || team && (!member(l.member) || l.member === manager && !['cancel','recover'].includes(l.action)))) error('board/locks/' + name,'锁引用未知任务或成员，或者是管理员拿锁去做它不该做的事');
   }
   // 继续执行独立 Git 检查，即使协作板上另一个文件损坏。
   const main = path.resolve(root,'main');

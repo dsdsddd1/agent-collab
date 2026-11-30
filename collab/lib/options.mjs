@@ -14,7 +14,7 @@ export const usage = {
   review: '<任务> --me <编号> --verdict approve|changes [--notes <意见> 或 --file <文件>]', merge: '<任务> --me <编号>',
   'topic open': '--me <编号> --title <标题> --question <问题> [--participants <成员>] [--rounds <轮数>] [--decider <拍板人或规则>] [--context <材料>]',
   say: '<议题> --me <编号> --stance propose|support|object|pass [--on <方案>] [正文或 --file 文件]',
-  decide: '<议题> --me <编号> [--proposal <方案>] [--summary <结论>]', unlock: '--me <人或管理员>', help: '',
+  decide: '<议题> --me <编号> [--proposal <方案>] [--summary <结论>]', unlock: '--me <人或管理员> [--pid <进程号>]', help: '',
 };
 export const help = () => '团队协作命令（可用 --team <目录> 指定团队）\n' + Object.entries(usage).map(([k,v]) => command + k + ' ' + v).join('\n');
 /** @param {string} s */

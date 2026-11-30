@@ -59,7 +59,9 @@ function mergeLocked(b,id,who,lock) {
   const done = t.claim ? published(b.main,b.team.main_branch,id,t.claim.base) : null;
   if (done) {
     console.error('提醒：主分支上已经有 ' + id + ' 的合并提交 ' + done.commit + '（上次合并在写记录之前被打断），现在补上记录。');
-    return record(b,t,who,done.head,done.commit);
+    // 合并人记原来做合并的那个人（提交里写着）；提交里没写或对不上权限时，记现在补记录的人。
+    const original = done.by === 'human' || b.canMerge(done.by,t.owner) ? done.by : who;
+    return record(b,t,original,done.head,done.commit);
   }
   if (t.state !== 'approved') refuse('当前提交未获足够批准，请运行 ' + command + 'status 并重新交付或审查');
   const sha = /** @type {string} */ (t.current);
@@ -86,7 +88,7 @@ function mergeLocked(b,id,who,lock) {
   const author = person(b.main,/** @type {string} */ (t.owner)), committer = person(b.main,who);
   // commit-tree 不跑任何钩子，提交里只有上面核对过的这棵树。
   const made = invoke(b.main,['commit-tree',tree,'-p',base,'-m',id + '：' + t.card.title,'-m',t.owner + ' 完成，' + who + ' 合并。',
-    '-m','Collab-Task: ' + id + '\nCollab-Head: ' + sha],{GIT_AUTHOR_NAME:author.name,GIT_AUTHOR_EMAIL:author.email,GIT_COMMITTER_NAME:committer.name,GIT_COMMITTER_EMAIL:committer.email});
+    '-m','Collab-Task: ' + id + '\nCollab-Head: ' + sha + '\nCollab-Merged-By: ' + who],{GIT_AUTHOR_NAME:author.name,GIT_AUTHOR_EMAIL:author.email,GIT_COMMITTER_NAME:committer.name,GIT_COMMITTER_EMAIL:committer.email});
   if (made.status !== 0) refuse('Git 建不了合并提交：' + (made.stderr || made.stdout).trim());
   const commit = made.stdout.trim();
   if (b.team.check_command && lock.worktree) {
