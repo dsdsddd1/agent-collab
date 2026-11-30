@@ -1,0 +1,119 @@
+// @ts-check
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { command, exclusive, input, now, read, refuse, save } from './files.mjs';
+import { branch, dirty, git, invoke } from './git.mjs';
+import { csv } from './options.mjs';
+
+export const source = fileURLToPath(new URL('../', import.meta.url));
+const modeName = mode => mode === 'lead' ? '主控模式（lead）' : '讨论模式（peer）';
+
+/** 逐项复制以保留 Unicode 路径和入口权限。
+ * @param {string} from @param {string} to */
+function copyTools(from,to) {
+  fs.mkdirSync(to);
+  for (const item of fs.readdirSync(from,{withFileTypes:true})) {
+    const src = path.join(from,item.name), dest = path.join(to,item.name);
+    if (item.isDirectory()) copyTools(src,dest);
+    else if (item.isFile()) {
+      fs.copyFileSync(src,dest,fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(dest,fs.statSync(src).mode & 0o777);
+    } else refuse('工具包含非普通文件，请核对 ' + src);
+  }
+}
+
+/** @param {string} template @param {any} team */
+export function render(template, team) {
+  const conditions = {lead:team.mode === 'lead', peer:team.mode === 'peer', check:!!team.check_command};
+  const values = {...team, mode_name:modeName(team.mode), members:team.members.join(', ')};
+  /** @type {string[]} */
+  const blocks = [];
+  const output = [];
+  for (const line of template.replace(/\r\n/g, '\n').split('\n')) {
+    let result = '', from = 0;
+    const active = () => blocks.every(key => conditions[key]);
+    for (const m of line.matchAll(/{{([#/]?)(\w+)}}/g)) {
+      const [token, op, key] = m;
+      if (active()) result += line.slice(from, m.index);
+      if (op === '#') {
+        if (!Object.hasOwn(conditions,key)) throw Error('模板条件无效 ' + key);
+        blocks.push(key);
+      } else if (op === '/') {
+        if (blocks.pop() !== key) throw Error('模板条件不匹配 ' + key);
+      } else if (active()) {
+        if (!Object.hasOwn(values,key)) throw Error('模板变量无效 ' + key);
+        result += String(values[key]);
+      }
+      from = /** @type {number} */ (m.index) + token.length;
+    }
+    if (active()) result += line.slice(from);
+    if (!/^\s*{{[#/]\w+}}\s*$/.test(line) && (result || active())) output.push(result);
+  }
+  const text = output.join('\n');
+  if (blocks.length || text.includes('{{')) throw Error('模板含未展开标记，请检查模板和配置值');
+  return text;
+}
+/** @param {string} root @param {any} team @param {string} member */
+export function prompt(root, team, member) {
+  if (!team.members.includes(member)) refuse('未知成员，请运行 ' + command + 'prompt 查看完整名单');
+  const role = team.mode === 'peer' ? '讨论成员，参与议题、领取任务并审查其他成员的交付' :
+    member === team.lead ? '主控，负责拆任务、指派、审查和合并' : '执行成员，完成主控指派的任务';
+  return ['你是 ' + member + '。本队采用' + modeName(team.mode) + '，你的角色是' + role + '。',
+    '请把团队文件夹 ' + root + ' 作为工作区打开，先读根目录的 AGENTS.md。',
+    '在团队根目录运行 ' + command + 'next --me ' + member + '，按第一条提示行动。每做完一步再运行一次。',
+    '暂无行动时运行 ' + command + 'wait --me ' + member + '。',
+    ...(member === team.lead ? ['这次的目标：（在这里写你要团队做的事）'] : [])].join('\n');
+}
+/** @param {import('./options.mjs').Options} o */
+export function init(o) {
+  if (!o.args[0]) refuse('请用 ' + command + 'init <目录> 指定团队文件夹');
+  const root = path.resolve(o.args[0]);
+  const mode = o.need('mode'), members = csv(o.need('members')), lead = o.get('lead');
+  if (mode === 'lead' && !lead) refuse('主控模式需要 --lead <编号>，请重新运行 init');
+  if (mode === 'peer' && o.has('lead')) refuse('讨论模式没有主控，请去掉 --lead 后重新运行 init');
+  if (lead && !members.includes(lead)) members.unshift(lead);
+  const team = {protocol:'agent-collab/1', mode, members, ...(lead ? {lead} : {}),
+    main_branch:o.get('branch','main'), check_command:o.get('check') || null,
+    peer_reviews:o.integer('peer-reviews', mode === 'lead' ? 0 : 1), created_at:now()};
+  input('team',team);
+  if (mode === 'lead' && team.peer_reviews !== 0) refuse('主控模式的 --peer-reviews 必须为 0，请重新运行 init');
+  git(process.cwd(), 'check-ref-format', '--branch', team.main_branch);
+  const existing = fs.lstatSync(root, {throwIfNoEntry:false});
+  if (existing && (!existing.isDirectory() || fs.readdirSync(root).length)) refuse('目标目录必须不存在或为空，请用 ' + command + 'init <空目录> 重试');
+  const rel = path.relative(source, root);
+  if (rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel))) refuse('团队不能建在工具目录内，请换目录执行 init');
+  fs.mkdirSync(root, {recursive:true});
+  const stage = path.join(root,'.agent-collab-init');
+  fs.mkdirSync(stage);
+  try {
+    const main = path.join(stage,'main');
+    const repo = o.get('repo');
+    if (repo) {
+      const local = fs.existsSync(repo) ? path.resolve(repo) : null;
+      if (local && fs.statSync(local).isDirectory() && invoke(local,['rev-parse','--is-inside-work-tree']).stdout.trim() === 'true' && dirty(local).length) console.error('提醒：源仓库有未提交改动，这些改动不会带进团队。');
+      git(stage,'clone','--no-hardlinks',...(process.platform === 'win32' ? ['-c','core.longpaths=true'] : []),
+        ...(o.has('branch') ? ['--branch',team.main_branch] : []),'--',local ?? repo,main);
+      team.main_branch = branch(main);
+      input('team',team);
+    } else git(stage,'init','-b',team.main_branch,'--',main);
+    git(main,'config','extensions.worktreeConfig','true');
+    if (process.platform === 'win32') git(main,'config','core.longpaths','true');
+    if (invoke(main,['rev-parse','--verify','HEAD']).status !== 0) {
+      const actor = lead || 'human';
+      git(main,'-c','user.name=' + actor,'-c','user.email=' + actor + '@agents.invalid','commit','--allow-empty','-m','初始化协作仓库');
+    }
+    for (const dir of ['work','board/tasks','board/topics','board/locks',...members.concat('human').map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(stage,dir),{recursive:true});
+    copyTools(source,path.join(stage,'collab'));
+    exclusive(path.join(stage,'AGENTS.md'),render(read(path.join(source,'templates/AGENTS.md')),team));
+    for (const name of ['CLAUDE.md','GEMINI.md']) exclusive(path.join(stage,name),'@AGENTS.md\n');
+    save(path.join(stage,'board/team.json'),'team',team);
+    // 最后发布 board，命令只会发现准备完成的团队。
+    for (const name of fs.readdirSync(stage).sort((a,b) => Number(a === 'board') - Number(b === 'board'))) {
+      if (fs.existsSync(path.join(root,name))) refuse('初始化期间目录发生变化，请检查 ' + root + ' 后重新执行 init');
+      fs.renameSync(path.join(stage,name),path.join(root,name));
+    }
+  } finally { fs.rmSync(stage,{recursive:true,force:true}); }
+  console.log(members.map(m => prompt(root,team,m)).join('\n\n'));
+  if (mode === 'peer') console.log('\n人可以先运行 ' + command + 'topic open --me human --title "<目标>" --question "<需要团队讨论的问题>"');
+}

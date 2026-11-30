@@ -1,0 +1,158 @@
+// @ts-check
+import fs from 'node:fs';
+import path from 'node:path';
+import { compactTime, closed } from './board.mjs';
+import { command, input, markdown, now, publish, refuse, save } from './files.mjs';
+import { branch, dirty, git, head, invoke, outside, pathKey, runCheck, worktrees } from './git.mjs';
+import { overlaps } from './glob.mjs';
+import { csv } from './options.mjs';
+
+/** @typedef {import('./board.mjs').Board} Board */
+/** @typedef {ReturnType<Board['task']>} Task */
+/** @typedef {import('./options.mjs').Options} Options */
+
+/** @param {Board} b @param {string[]} after @param {string} self */
+function dependencies(b, after, self) {
+  const todo = [...after], seen = new Set();
+  while (todo.length) {
+    const id = todo.pop();
+    if (id === self) refuse('依赖形成循环，请修正 --after 并重试');
+    if (seen.has(id)) continue;
+    seen.add(id);
+    todo.push(...b.task(/** @type {string} */ (id)).card.after);
+  }
+}
+/** @param {Board} b @param {Options} o @param {string} who */
+export function taskCard(b,o,who) {
+  const add = o.action === 'task add';
+  const id = add ? b.nextId('tasks') : o.id();
+  const prev = add ? null : b.task(id);
+  if (add && b.team.mode === 'lead' && !b.canMerge(who,null)) refuse('只有主控或人能创建任务，请联系主控执行 task add');
+  if (prev && (closed(prev.state) || (who !== 'human' && who !== prev.card.created_by))) refuse('只有建任务的人或人能编辑未结束的任务，请运行 ' + command + 'status');
+  const at = now();
+  const card = {...(prev?.card ?? {id, source:o.get('source') || null, created_by:who, created_at:at, status:'open'}), updated_at:at};
+  for (const key of ['title','goal']) if (add || o.has(key)) card[key] = o.need(key);
+  if (add || o.has('paths')) card.paths = csv(o.need('paths'));
+  if (add || o.has('accept')) card.accept = o.all('accept');
+  if (add || o.has('after')) card.after = csv(o.get('after'));
+  input('task',card);
+  dependencies(b,card.after,id);
+  if (b.team.mode === 'peer' && card.created_by !== 'human' && !card.source) refuse('讨论模式建任务需要 --source <已有结论的议题>，请运行 ' + command + 'status');
+  if (card.source && !b.topic(card.source).decision) refuse('来源议题尚无结论，请先运行 ' + command + 'status');
+  for (const other of b.ids('tasks').filter(t => t !== id).map(t => b.task(t))) {
+    if (!closed(other.state) && other.card.paths.some(a => card.paths.some(p => overlaps(a,p)))) console.error('提醒：任务范围与 ' + other.id + ' 重叠，请核对分工。');
+  }
+  if (add) {
+    publish(b.root,b.file('tasks',id),dir => {
+      fs.mkdirSync(path.join(dir,'notes'));
+      save(path.join(dir,'task.json'),'task',card);
+    });
+  } else save(b.file('tasks',id,'task.json'),'task',card);
+  console.log('已保存任务 ' + id);
+}
+/** @param {Board} b @param {Task} t */
+export function checkDependencies(b,t) {
+  for (const dep of t.card.after) if (b.task(dep).state !== 'merged') refuse('前置任务 ' + dep + ' 尚未合并，请运行 ' + command + 'status');
+}
+/** @param {Board} b @param {Task} t */
+export function verifyWork(b,t) {
+  const expected = 'collab/' + t.id;
+  if (worktrees(b.main).get(pathKey(t.work)) !== 'refs/heads/' + expected || !fs.existsSync(t.work) || branch(t.work) !== expected) refuse('工作树未登记或分支不符，请运行 ' + command + 'check');
+}
+/** @param {Board} b @param {Task} t @param {boolean} removeBranch */
+export function cleanup(b,t,removeBranch) {
+  const ref = 'refs/heads/collab/' + t.id;
+  const trees = worktrees(b.main);
+  if (fs.existsSync(t.work) || trees.has(pathKey(t.work))) {
+    verifyWork(b,t);
+    // 工作树被其他程序占用或有未提交改动时，由 git 安全拒绝。
+    git(b.main,'worktree','remove','--',t.work);
+  }
+  if (!removeBranch || invoke(b.main,['show-ref','--verify','--quiet',ref]).status !== 0) return;
+  if (invoke(b.main,['merge-base','--is-ancestor',ref,'refs/heads/' + b.team.main_branch]).status !== 0) refuse('分支还有未合并提交，已保留；请运行 ' + command + 'check');
+  git(b.main,'branch','-d','--','collab/' + t.id);
+}
+/** @param {Board} b @param {Task} t @param {string} who */
+export function cancel(b,t,who) {
+  if (t.merged || ![t.card.created_by,b.team.lead,'human'].includes(who)) refuse('只有建任务的人、主控或人能取消未合并任务，请查看 ' + command + 'status');
+  if (t.state !== 'cancelled') save(t.file('task.json'),'task',{...t.card,status:'cancelled',updated_at:now()});
+  if (t.claim) cleanup(b,t,false);
+  console.log('已取消 ' + t.id + '，已有任务分支会保留。');
+}
+/** @param {Board} b @param {Options} o @param {string} who */
+export function claim(b,o,who) {
+  const t = b.task(o.id());
+  if (t.state !== 'open') refuse('任务已被领取或结束，请运行 ' + command + 'next --me ' + who);
+  if (b.team.mode === 'lead' && (!b.canMerge(who,null) || !o.has('for'))) refuse('主控或人须用 claim ' + t.id + ' --for <成员> 指派');
+  if (b.team.mode === 'peer' && o.has('for') && who !== 'human') refuse('讨论模式成员只能自己领取，请去掉 --for');
+  const member = b.member(o.get('for',who),false);
+  checkDependencies(b,t);
+  if (b.team.mode === 'peer' && b.ids('tasks').map(id => b.task(id)).some(other => !closed(other.state) && other.owner === member)) refuse(member + ' 还有未完成任务，请运行 ' + command + 'next --me ' + member);
+  const base = head(b.main,'refs/heads/' + b.team.main_branch);
+  const name = 'collab/' + t.id;
+  const file = t.file('claim.json');
+  save(file,'claim',{task:t.id, member, by:who, branch:name, base, at:now()},true);
+  let created = false;
+  try {
+    git(b.main,'worktree','add','-b',name,'--',t.work,base);
+    created = true;
+    git(t.work,'config','--worktree','user.name',member);
+    git(t.work,'config','--worktree','user.email',member + '@agents.invalid');
+  } catch (error) {
+    if (created) cleanup(b,t,true);
+    fs.unlinkSync(file);
+    throw error;
+  }
+  console.log(member + ' 已领取 ' + t.id + '，工作树 ' + t.work);
+}
+/** @param {Board} b @param {Task} t */
+export function delivery(b,t) {
+  verifyWork(b,t);
+  if (dirty(t.work).length) refuse('工作树有未提交或未跟踪文件，请在工作树运行 git status 并提交改动');
+  const main = b.team.main_branch;
+  if (Number(git(t.work,'rev-list','--count','refs/heads/' + main + '..HEAD')) < 1) refuse('任务分支没有新提交，请在工作树完成改动并运行 git commit');
+  const bad = outside(t.work,main,t.card.paths);
+  if (bad.length) refuse('改动越界，请恢复任务范围或请建任务的人运行 task edit 修订 paths：' + bad.join('、'));
+  return head(t.work);
+}
+/** @param {Board} b @param {Task} t @param {Options} o @param {string} who */
+export function progress(b,t,o,who) {
+  if (closed(t.state) || who !== t.owner) refuse('只有未结束任务的领取人能报告进度，请运行 ' + command + 'status');
+  const state = o.need('state'), summary = o.get('summary');
+  if (!['working','ready','blocked'].includes(state) || (state !== 'working' && !summary.trim())) refuse('请指定合法 --state；交付或卡住时必须给 --summary <说明>');
+  /** @type {string|null} */
+  let current = null;
+  if (state === 'ready') {
+    current = delivery(b,t);
+    runCheck(t.work,b.team.check_command);
+    if (delivery(b,t) !== current) refuse('检查期间提交发生变化，请重新运行 progress');
+  }
+  const data = {task:t.id,member:who,state,head:current,summary,at:now()};
+  input('progress',data);
+  save(t.file('progress.json'),'progress',data);
+  console.log('已更新进度 ' + t.id);
+}
+/** @param {Board} b @param {Task} t @param {Options} o @param {string} who */
+export function note(b,t,o,who) {
+  const to = b.member(o.get('to', b.team.lead ?? t.card.created_by));
+  const header = {kind:o.need('kind'),to};
+  input('note',header);
+  const body = o.body(b,who);
+  if (!body.text.trim()) refuse('留言需要正文，请给文字或 --file <草稿>');
+  fs.mkdirSync(t.file('notes'),{recursive:true});
+  markdown(t.file('notes/' + compactTime(now()) + '-' + who + '.md'),'note',header,body.text);
+  body.done();
+  console.log('已给 ' + to + ' 留言，见 ' + t.id + '/notes');
+}
+/** @param {Board} b @param {Task} t @param {Options} o @param {string} who */
+export function review(b,t,o,who) {
+  if (!b.canReview(who,t.owner) || !['ready','changes','approved'].includes(t.state)) refuse('没有审查权限，或当前提交尚未交付，请运行 ' + command + 'status');
+  const body = o.body(b,who);
+  const verdict = o.need('verdict');
+  if (verdict === 'changes' && !body.text.trim()) refuse('要求修改时请用 --notes 或 --file 写明修改意见');
+  const data = {task:t.id,reviewer:who,verdict,head:t.current,notes:body.text,at:now()};
+  input('review',data);
+  save(t.file('review-' + who + '.json'),'review',data);
+  body.done();
+  console.log('已记录 ' + t.id + ' 的审查意见');
+}
