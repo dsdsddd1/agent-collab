@@ -287,14 +287,14 @@ test('克隆本地源、未提交改动提醒、模板渲染、主控自动加�
   assert.equal(fs.readFileSync(f.loc('main/tracked'),'utf8'),'原版');
   assert.equal(fs.readFileSync(path.join(repo,'tracked'),'utf8'),'未提交');
   const rules = fs.readFileSync(f.loc('AGENTS.md'),'utf8');
-  assert.doesNotMatch(rules,/{{|## 讨论模式怎么配合/); assert.match(rules,/## 主控模式怎么配合/);
+  assert.doesNotMatch(rules,/{{|讨论模式怎么配合/); assert.match(rules,/主控模式怎么配合/);
   for (const name of ['CLAUDE.md','GEMINI.md']) assert.equal(fs.readFileSync(f.loc(name),'utf8'),'@AGENTS.md\n');
   f.no('init',f.root,'--mode','peer','--members','aa,bb');
   const peer = path.join(f.dir,'peer');
   const out = f.ok('init',peer,'--mode','peer','--members','aa,bb','--check','node --version');
   assert.match(out,/topic open --me human/);
   const peerRules = fs.readFileSync(path.join(peer,'AGENTS.md'),'utf8');
-  assert.doesNotMatch(peerRules,/{{|## 主控模式怎么配合/); assert.match(peerRules,/## 讨论模式怎么配合/); assert.match(peerRules,/node --version/);
+  assert.doesNotMatch(peerRules,/{{|主控模式怎么配合/); assert.match(peerRules,/讨论模式怎么配合/); assert.match(peerRules,/node --version/);
 });
 test('取消任务先落盘，拒绝删除脏工作树，重试保留提交分支',t => {
   const f = environment(t); f.init(); f.add('x'); f.assign(one); const sha = f.commit(one,'x','x');

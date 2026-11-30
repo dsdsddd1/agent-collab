@@ -6,7 +6,10 @@ import { command } from './files.mjs';
 /** @typedef {ReturnType<Board['task']>} Task */
 /** @typedef {ReturnType<Board['topic']>} Topic */
 const states = {cancelled:'已取消', merged:'已合并', open:'待领取', working:'进行中', blocked:'卡住', ready:'待审查', changes:'要修改', approved:'可合并'};
-const people = names => names.length ? names.join('、') : '无';
+/** @param {string} n */
+const who = n => n === 'human' ? '人' : n;
+/** @param {string[]} names */
+const people = names => names.length ? names.map(who).join('、') : '无';
 /** @param {Board} b */
 export function snapshot(b) {
   const tasks = b.ids('tasks').map(id => b.task(id));
@@ -51,7 +54,7 @@ export function status(b) {
       const missing = t.card.participants.filter(p => !spoken.includes(p));
       const decider = s.deciding(t);
       return {id:t.id,title:t.card.title,round,spoken,missing,decided:!!t.decision,decision:t.decision,
-        waiting_for:t.decision ? [] : [...new Set([...t.missing,...(decider ? [decider] : [])])]};
+        waiting_for:t.decision ? [] : [...new Set([...t.missing,...(decider ? [decider] : [])])],decider};
     })};
 }
 /** @param {ReturnType<typeof status>} s */
@@ -69,7 +72,7 @@ export function statusText(s) {
   if (!s.topics.length) lines.push('  还没有讨论');
   for (const t of s.topics) {
     const detail = t.decided ? '已有结论' + (t.decision?.proposal ? '，采纳 ' + t.decision.proposal : '') :
-      '第 ' + t.round + ' 轮' + (t.missing.length ? '，还没发言：' + people(t.missing) : '') + (t.waiting_for.length ? '，等 ' + people(t.waiting_for) : '');
+      '第 ' + t.round + ' 轮' + (t.missing.length ? '，等 ' + people(t.missing) + ' 发言' : '') + (t.decider ? '，等 ' + who(t.decider) + ' 拍板' : '');
     lines.push('  ' + t.id + ' ' + t.title + '：' + detail);
   }
   return lines.join('\n');

@@ -74,7 +74,7 @@
    方案号就是那条发言的文件名，例如 `r01-codex-1`。
 4. 每轮结束自动算结论，定下来会写进 `board/topics/<议题号>/decision.json`。轮数用完还没定，交给人拍板。
 5. 有了结论，任何成员都可以按结论建任务：`task add --source <议题号>`，任务之间 `paths` 不要重叠。
-6. 自己领任务：`claim <任务号>`，先到先得；同一时间只做一个任务。
+6. 自己领任务：`claim <任务号>`，先到先得。手上的任务交付之前不能再领新的。
 7. 卡住了：`note <任务号> --kind question`，再 `progress <任务号> --state blocked --summary "卡在哪"`。
 8. 做完：提交，然后 `progress <任务号> --state ready --summary "做了什么、怎么验证的"`。
 9. 互相审查：看 `git -C main diff {{main_branch}}...collab/<任务号>`，对照任务卡的验收标准，用 `review` 批准或写明要改什么。至少 {{peer_reviews}} 位其他成员批准当前提交才能合并。

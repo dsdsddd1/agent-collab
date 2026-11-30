@@ -55,7 +55,7 @@ function tidy(b,t) {
 /** @param {Board} b @param {string} id @param {string} who */
 export function merge(b,id,who) {
   const t = b.task(id);
-  if (!b.canMerge(who,t.owner)) refuse('没有合并权限，请运行 ' + command + 'next --me ' + who);
+  if (!b.canMerge(who,t.owner)) refuse((b.team.mode === 'lead' ? '主控模式只有主控 ' + b.team.lead : '讨论模式只有做这个任务的 ' + t.owner) + ' 或人能合并 ' + id + '，请运行 ' + command + 'next --me ' + who + ' 看你该做什么');
   if (!t.merged && t.state !== 'approved') refuse('当前提交未获足够批准，请运行 ' + command + 'status 并重新交付或审查');
   if (t.merged) {
     if (tidy(b,t)) console.log(id + ' 早已合并，工作树和分支已清理干净');

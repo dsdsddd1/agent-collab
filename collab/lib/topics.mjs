@@ -45,7 +45,7 @@ function settle(t) {
   for (let r = 1; r <= t.completed; r++) {
     const choice = consensus(t.card,t.messages,r);
     if (choice) {
-      conclude(t,'consensus',choice,'本轮按讨论规则采纳方案 ' + choice,r);
+      conclude(t,'consensus',choice,'第 ' + r + ' 轮' + (t.card.decider === 'all' ? '全员支持' : '过半数支持且无人反对') + '，采纳方案 ' + choice,r);
       return true;
     }
   }
@@ -72,7 +72,7 @@ export function say(b,o,who) {
   const id = 'r' + String(t.round).padStart(2,'0') + '-' + who;
   markdown(t.file(id + '.md'),'message',header,body.text);
   body.done();
-  console.log('已记录 ' + t.id + ' 第 ' + t.round + ' 轮发言，方案号 ' + id);
+  console.log('已记录 ' + t.id + ' 第 ' + t.round + ' 轮发言 ' + id + (stance === 'propose' ? '，这是一个新方案，方案号 ' + id : ''));
   const after = b.topic(t.id);
   if (settleQuietly(after)) {
     console.log('本轮结束，达成结论：采纳方案 ' + b.topic(t.id).decision?.proposal + '，见 board/topics/' + t.id + '/decision.json');

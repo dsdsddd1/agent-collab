@@ -85,6 +85,6 @@ async function run(argv) {
 try { process.exitCode = await run(process.argv.slice(2)); }
 catch (error) {
   console.error((error instanceof Refusal ? '拒绝：' : '出错：') + describe(error));
-  if (!describe(error).includes(command)) console.error('请查看 ' + command + 'help，或运行 ' + command + 'check 核对团队状态。');
+  if (!(error instanceof Refusal)) console.error('这不是正常的拒绝，请运行 ' + command + 'check 核对团队状态，并把这段输出告诉人。');
   process.exitCode = 1;
 }

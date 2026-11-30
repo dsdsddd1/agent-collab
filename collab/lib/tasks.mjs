@@ -111,7 +111,7 @@ export function claim(b,o,who) {
     fs.unlinkSync(file);
     throw error;
   }
-  console.log(member + ' 已领取 ' + t.id + '，工作树 ' + t.work);
+  console.log((member === who ? member + ' 已领取 ' : '已把 ' + t.id + ' 指派给 ' + member + '：') + (member === who ? t.id + '，' : '') + '工作树 work/' + t.id + '，分支 collab/' + t.id);
 }
 /** @param {Board} b @param {Task} t */
 export function delivery(b,t) {
@@ -150,11 +150,14 @@ export function note(b,t,o,who) {
   fs.mkdirSync(t.file('notes'),{recursive:true});
   markdown(t.file('notes/' + compactTime(now()) + '-' + who + '.md'),'note',header,body.text);
   body.done();
-  console.log('已给 ' + to + ' 留言，见 ' + t.id + '/notes');
+  console.log('已给 ' + to + ' 留言，见 board/tasks/' + t.id + '/notes/');
 }
 /** @param {Board} b @param {Task} t @param {Options} o @param {string} who */
 export function review(b,t,o,who) {
-  if (!b.canReview(who,t.owner) || !['ready','changes','approved'].includes(t.state)) refuse('没有审查权限，或当前提交尚未交付，请运行 ' + command + 'status');
+  if (b.team.mode === 'lead' && !b.canReview(who,t.owner)) refuse('主控模式只有主控 ' + b.team.lead + ' 或人能审查，请运行 ' + command + 'next --me ' + who + ' 看你该做什么');
+  if (b.team.mode === 'peer' && who === t.owner) refuse('不能审查自己做的任务，请等其他成员审查，运行 ' + command + 'wait --me ' + who);
+  if (!b.canReview(who,t.owner)) refuse(who + ' 不是成员，不能审查');
+  if (!['ready','changes','approved'].includes(t.state)) refuse(t.id + ' 现在是「' + ({open:'待领取',working:'进行中',blocked:'卡住',merged:'已合并',cancelled:'已取消'})[t.state] + '」，交付之后才能审查（交付后又有新提交的，要等重新交付），请运行 ' + command + 'status');
   const body = o.body(b,who);
   const verdict = o.need('verdict');
   if (verdict === 'changes' && !body.text.trim()) refuse('要求修改时请用 --notes 或 --file 写明修改意见');
