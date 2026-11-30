@@ -33,8 +33,8 @@ Node.js 20 以上，git 2.38 以上。Windows、macOS、Linux 都可以。日常
    请在 D:\work 下建团队文件夹 myproj-team：
    - 模式：主控模式，主控 claude-1，成员 claude-1、codex-1、gemini-1
    - 仓库：D:\work\myproj
-   - 检查命令：npm test
-   建法：node D:/t3/agent-collab/collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --manager mgr --repo D:/work/myproj --check "npm test"
+   - 检查命令：npm ci && npm test
+   建法：node D:/t3/agent-collab/collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --manager mgr --repo D:/work/myproj --check "npm ci && npm test"
    建好后把每个成员的开工提示原样交给我，然后按团队文件夹里 AGENTS.md 的「管理员」一节照看团队。
    ```
 
@@ -52,12 +52,12 @@ Node.js 20 以上，git 2.38 以上。Windows、macOS、Linux 都可以。日常
 1. 在本工具的文件夹（`D:\t3\agent-collab`）里运行，路径换成你自己的：
 
    ```
-   node collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --repo D:/work/myproj --check "npm test"
+   node collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --repo D:/work/myproj --check "npm ci && npm test"
    ```
 
    - `--members` 是成员编号，自己起，建议用"工具名-序号"。
    - `--repo` 是要开发的仓库，不写就新建一个空仓库。团队会用它当前分支的已提交内容；还没提交的改动不会带过去。要用别的分支，加 `--branch <分支名>`。
-   - `--check` 是每次交付和合并前必须通过的检查命令，不写就不跑。
+   - `--check` 是每次交付和合并前必须通过的检查命令，不写就不跑。合并时它在一个全新的临时目录里跑，里面没有装好的依赖，所以命令要自带安装步骤，例如 `npm ci && npm test`。
    - 讨论模式把 `--mode lead --lead claude-1` 换成 `--mode peer`，可以加 `--peer-reviews 2` 要求两个人批准才能合并（默认 1）。
    - 要配管理员就加 `--manager <编号>`，编号不能和成员重名。
 

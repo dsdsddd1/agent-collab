@@ -155,7 +155,8 @@ export function merge(b,id,who) {
       const dir = b.path(lock.worktree);
       let failure = '';
       try {
-        git(b.main,'worktree','add','--detach','--quiet','--',dir,commit);
+        // 关掉项目自带的 git 钩子：这个目录只用来跑检查，不该被项目钩子影响（钩子目录指向一个不存在的地方）。
+        git(b.main,'-c','core.hooksPath=' + b.path('board','locks','.no-hooks'),'worktree','add','--detach','--quiet','--',dir,commit);
         try { runCheck(dir,b.team.check_command); }
         catch (error) { failure = describe(error); }
       } finally { removeTemp(b,lock.worktree); }

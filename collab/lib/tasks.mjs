@@ -29,6 +29,7 @@ export function taskCard(b,o,who) {
   if (add && who === b.manager) refuse('管理员不建任务；任务由' + (b.team.mode === 'lead' ? '主控' : '成员按讨论结论') + '来建');
   if (add && b.team.mode === 'lead' && !b.canMerge(who,null)) refuse('只有主控或人能创建任务，请联系主控执行 task add');
   if (prev && (closed(prev.state) || (who !== 'human' && who !== prev.card.created_by))) refuse('只有建任务的人或人能编辑未结束的任务，请运行 ' + command + 'status');
+  if (prev && merging(b,id)) refuse(id + ' 正在合并，等合并结束再改任务卡');
   const at = now();
   const card = {...(prev?.card ?? {id, source:o.get('source') || null, created_by:who, created_at:at}), updated_at:at};
   for (const key of ['title','goal']) if (add || o.has(key)) card[key] = o.need(key);

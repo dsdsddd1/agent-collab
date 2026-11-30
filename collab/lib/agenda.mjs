@@ -126,7 +126,7 @@ export function next(b,me) {
       const to = n.header.to ?? b.team.lead ?? t.card.created_by;
       // 回复要发给提问的人才算回了；发给人的提问，人或管理员任何一个回过就算回了。
       const answerers = to === 'human' ? ['human', b.manager] : [to];
-      if (t.notes.some(later => answerers.includes(later.author) && later.header.to === n.author && later.time > n.time)) continue;
+      if (t.notes.some(later => answerers.includes(later.author) && later.header.kind === 'answer' && later.header.to === n.author && later.time > n.time)) continue;
       const file = 'board/tasks/' + t.id + '/notes/' + n.name;
       if (to === me) action('answer',t,'回复 ' + n.author + ' 的提问：' + file + (b.team.mode === 'lead' || me === 'human' ? '；要放宽改动范围就先用 task edit 改 paths' : ''),run('note',' --kind answer --to ' + n.author + ' "<回复>"'));
       else if (manager && to === 'human') action('relay',t,'把 ' + n.author + ' 发给人的提问转告人：' + file + '；拿到人的答复后照原意回复 ' + n.author + '，不要自己替人回答',run('note',' --kind answer --to ' + n.author + ' "<人的答复>"'));

@@ -324,6 +324,8 @@ test('人和管理员解锁：不管持锁进程在不在都能解，连同临�
   f.git(f.loc('main'),'worktree','add','--detach','--',f.loc('work/.merge-T-001-7'),'HEAD');
   f.no('unlock','--me','aa');
   assert.match(f.no('review',one,'--me','aa','--verdict','changes','--notes','x'),/正在合并/);
+  assert.match(f.no('task','edit',one,'--me','aa','--title','改名'),/正在合并/);
+  assert.match(f.no('task','cancel',one,'--me','aa'),/正在合并/);
   assert.match(f.ok('unlock','--me','human'),/已解除/);
   assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('work/.merge-T-001-7')));
   assert.match(f.ok('unlock','--me','human'),/不用解/);
@@ -441,8 +443,12 @@ test('回复只消掉对应提问人的那一条；管理员不能当拍板人�
   f.ok('note',one,'--me','aa','--kind','question','--to','human','问题一');
   f.ok('note',one,'--me','bb','--kind','question','--to','human','问题二');
   f.ok('note',one,'--me','mgr','--kind','answer','--to','bb','答复二');
+  f.ok('note',one,'--me','mgr','--kind','info','--to','aa','已转告，等人回话');
   const relays = f.next('mgr').filter(a => a.kind === 'relay');
-  assert.equal(relays.length,1); assert.match(relays[0].text,/aa 发给人/);
+  assert.equal(relays.length,1,'普通说明不算答复'); assert.match(relays[0].text,/aa 发给人/);
+  f.writeJson('board/tasks/' + one + '/review-mgr.json',{task:one,reviewer:'mgr',verdict:'approve',head:'0'.repeat(40),notes:'',at:new Date().toISOString()});
+  assert.ok(JSON.parse(f.raw('check','--json').stdout).errors.some(e => e.where.endsWith('review-mgr.json')),'管理员不能审查');
+  fs.unlinkSync(f.loc('board/tasks/' + one + '/review-mgr.json'));
   const main = f.loc('main');
   const tree = f.git(main,'rev-parse','HEAD^{tree}');
   const empty = f.git(main,'-c','user.name=x','-c','user.email=x@x.invalid','commit-tree',tree,'-p','HEAD','-m','空提交');
@@ -454,4 +460,10 @@ test('回复只消掉对应提问人的那一条；管理员不能当拍板人�
   assert.equal(r.status,0,r.stderr);
   assert.ok(JSON.parse(r.stdout).actions.some(a => a.kind === 'problem' && a.text.includes('task.json')));
   f.no('next','--me','aa');
+});
+test('合并跑检查的临时目录不跑项目自带的 git 钩子',t => {
+  const f = environment(t); f.init('lead','--check','node --version'); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
+  fs.writeFileSync(f.loc('main','.git','hooks','post-checkout'),'#!/bin/sh\nexit 1\n');
+  assert.match(f.merge(one),/已合并 T-001/);
+  f.ok('check');
 });

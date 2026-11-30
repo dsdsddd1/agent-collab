@@ -139,7 +139,7 @@ export function check(root) {
       if (!claim && e.name !== 'claim.json' && e.name !== 'cancelled.json') error(where,'缺少领取记录');
       if (e.name === 'progress.json' && doc.member !== claim?.member) error(where,'进度作者不是领取人');
       const m = reviewName.exec(e.name);
-      if (m && (m[1] !== doc.reviewer || team && (!member(doc.reviewer) || doc.reviewer !== 'human' &&
+      if (m && (m[1] !== doc.reviewer || team && (!member(doc.reviewer) || doc.reviewer === manager || doc.reviewer !== 'human' &&
           (team.mode === 'lead' ? doc.reviewer !== team.lead : doc.reviewer === claim?.member)))) error(where,'审查人和文件名或权限不符');
     }
     if (rows.some(e => e.name === 'notes')) {
@@ -167,7 +167,7 @@ export function check(root) {
       seen.add(d);
     }
   }
-  if (lock && (!cards.has(lock.task) || team && !member(lock.member))) error('board/locks/merge.json','合并锁引用未知任务或成员');
+  if (lock && (!cards.has(lock.task) || team && (!member(lock.member) || lock.member === manager))) error('board/locks/merge.json','合并锁引用未知任务或成员，或者是管理员拿的锁（管理员不合并）');
   // 继续执行独立 Git 检查，即使协作板上另一个文件损坏。
   const main = path.resolve(root,'main');
   const trees = /** @type {Map<string,string>|undefined} */ (attempt('main',() => {

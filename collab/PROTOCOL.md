@@ -122,7 +122,7 @@
    2. 用 `git merge-tree` 在后台算出「主分支 + 任务分支」的合并结果，有冲突就停。
    3. 合并结果相对主分支改动的文件必须全部在任务卡 `paths` 里（只看最终结果，中间提交里出现过又删掉的文件不会进主分支）。
    4. 用 `git commit-tree` 把结果压成**一个提交**，父提交只有主分支当前提交；作者是做任务的人，提交人是合并人；不跑任何提交钩子。
-   5. 有检查命令时，在一次性的临时工作树 `work/.merge-<T>-<进程号>/` 里检出这个提交跑检查，跑完删掉，检查产生的文件不会留下。
+   5. 有检查命令时，在一次性的临时工作树 `work/.merge-<T>-<进程号>/` 里检出这个提交跑检查（不跑项目自带的 git 钩子），跑完删掉，检查产生的文件不会留下。这个目录是全新检出的，没有装好的依赖，所以检查命令要自带安装步骤（例如 `npm ci && npm test`）。
    6. 重新读任务卡和审查意见再核对一遍（检查期间有人提了修改意见、改了 `paths`、分支有了新提交，都取消这次合并），然后让 `main/` 快进到这个提交。主分支在这期间动过就快进不了，什么都不改。
    7. 任务分支的完整历史保存在 `refs/collab/<T>`，写合并记录。
    有冲突、越界或检查不通过时 `main/` 没有任何变化；合并人不是领取人时，以合并人身份写一条 `changes` 审查意见说明原因。
@@ -151,7 +151,7 @@
 
 ## 8. 主控模式流程
 
-1. 人：`init <团队文件夹> --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 [--repo …] [--check "npm test"]`。
+1. 人：`init <团队文件夹> --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 [--repo …] [--check "npm ci && npm test"]`。
 2. 人：用 `prompt <编号>` 给每个成员生成开工提示，分别打开各家 Agent，工作区选团队文件夹，粘贴提示。
 3. 主控：读需求和代码，用 `task add` 拆任务。每个任务写清目标、`paths`、验收标准、依赖；不同任务的 `paths` 不要重叠。然后 `claim <T> --for <成员>` 指派。
 4. 成员：`next` → 在 `work/<T>/` 里做 → 提交 → `progress <T> --state ready --summary …`。卡住就 `note --kind question` + `progress --state blocked`，然后 `wait`。
