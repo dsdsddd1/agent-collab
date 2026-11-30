@@ -5,11 +5,12 @@ import fs from 'node:fs';
 import { command, refuse } from './files.mjs';
 import { matches } from './glob.mjs';
 
-/** @param {string} cwd @param {string[]} args */
-export function invoke(cwd, args) {
+/** @param {string} cwd @param {string[]} args @param {Record<string,string>} [extra] */
+export function invoke(cwd, args, extra = {}) {
   const env = {...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0'};
   for (const key of ['GIT_DIR','GIT_COMMON_DIR','GIT_WORK_TREE','GIT_INDEX_FILE','GIT_NAMESPACE',
     'GIT_AUTHOR_NAME','GIT_AUTHOR_EMAIL','GIT_COMMITTER_NAME','GIT_COMMITTER_EMAIL']) delete env[key];
+  Object.assign(env, extra);
   const result = spawnSync('git', args, {cwd, env, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true});
   if (result.error) throw Error('无法运行 git，' + result.error.message);
   return result;
@@ -24,10 +25,16 @@ export function git(cwd, ...args) {
 export const head = (cwd, ref = 'HEAD') => git(cwd, 'rev-parse', '--verify', ref + '^{commit}').trim();
 /** @param {string} cwd */
 export const branch = cwd => git(cwd, 'branch', '--show-current').trim();
+/** 某人在提交里的名字和邮箱：成员用编号；人用仓库里设好的身份，没有就用 human。
+ * @param {string} cwd @param {string} actor */
+export function person(cwd, actor) {
+  const setting = key => actor === 'human' && invoke(cwd, ['config', '--get', key]).stdout.trim();
+  return {name: setting('user.name') || actor, email: setting('user.email') || actor + '@agents.invalid'};
+}
 /** @param {string} cwd @param {string} actor */
 export function identity(cwd, actor) {
-  const setting = key => actor === 'human' && invoke(cwd, ['config', '--get', key]).stdout.trim();
-  return ['-c', 'user.name=' + (setting('user.name') || actor), '-c', 'user.email=' + (setting('user.email') || actor + '@agents.invalid')];
+  const p = person(cwd, actor);
+  return ['-c', 'user.name=' + p.name, '-c', 'user.email=' + p.email];
 }
 /** @param {string} output */
 const nul = output => output.split('\0').slice(0, -1);

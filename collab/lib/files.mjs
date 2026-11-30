@@ -40,7 +40,9 @@ export function input(kind, data) {
 }
 /** @param {string} file @param {string} kind */
 export function record(file, kind) {
-  const data = JSON.parse(read(file));
+  let data;
+  try { data = JSON.parse(read(file)); }
+  catch { refuse(file + ' 内容损坏，不是完整的 JSON，请运行 ' + command + 'check，并告诉人或管理员'); }
   const problems = issues(kind, data);
   if (problems.length) refuse(file + ' 格式错误，' + problems.join('；') + '。请运行 ' + command + 'check');
   return data;
@@ -56,25 +58,33 @@ export function claimDir(dir) {
 }
 
 /** @param {string} file @param {string} text */
+const writeTemp = (file, text) => {
+  const temp = path.join(path.dirname(file), '.' + path.basename(file) + '.' + randomUUID() + '.tmp');
+  fs.writeFileSync(temp, text, {encoding: 'utf8', flag: 'wx'});
+  return temp;
+};
+/** @param {string} file */
+const taken = file => new Taken(file + ' 已存在，说明别人先写了，请运行 ' + command + 'status 后重试');
+/** 排他新建：先把完整内容写进临时文件，再用硬链接一次放到位；目标已存在就失败。
+ * 进程中途被杀也不会留下写了一半的文件。
+ * @param {string} file @param {string} text */
 export function exclusive(file, text) {
-  let fd;
-  try { fd = fs.openSync(file, 'wx'); }
+  const temp = writeTemp(file, text);
+  try { fs.linkSync(temp, file); }
   catch (error) {
-    if (hasCode(error, 'EEXIST')) throw new Taken(file + ' 已存在，说明别人先写了，请运行 ' + command + 'status 后重试');
-    throw error;
-  }
-  try {
-    try { fs.writeFileSync(fd, text, 'utf8'); }
-    finally { fs.closeSync(fd); }
-  } catch (error) { fs.unlinkSync(file); throw error; }
+    if (hasCode(error, 'EEXIST')) throw taken(file);
+    // 不支持硬链接的文件系统（如 exFAT、FAT32）只能退回直接排他新建。
+    if (!['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV'].some(code => hasCode(error, code))) throw error;
+    try { fs.writeFileSync(file, text, {encoding: 'utf8', flag: 'wx'}); }
+    catch (inner) { if (hasCode(inner, 'EEXIST')) throw taken(file); throw inner; }
+  } finally { fs.rmSync(temp, {force: true}); }
 }
 /** @param {string} file @param {string} kind @param {any} data @param {boolean} [createOnly] */
 export function save(file, kind, data, createOnly = false) {
   const problems = issues(kind, data);
   if (problems.length) throw Error('程序生成的 ' + file + ' 不合格式，' + problems.join('；'));
   if (createOnly) return exclusive(file, jsonText(data));
-  const temp = path.join(path.dirname(file), '.' + path.basename(file) + '.' + randomUUID() + '.tmp');
-  exclusive(temp, jsonText(data));
+  const temp = writeTemp(file, jsonText(data));
   try { fs.renameSync(temp, file); }
   finally { fs.rmSync(temp, {force: true}); }
 }

@@ -95,8 +95,19 @@ export function init(o) {
   const rel = path.relative(source, root);
   if (rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel))) refuse('团队不能建在工具目录内，请换目录执行 init');
   fs.mkdirSync(root, {recursive:true});
+  // 先排他建出 board/ 占住这个目录：两个人同时对同一个空目录 init，只有一个能往下走。
+  // 出错时只删这次自己建出来的东西，绝不碰别人的。
+  try { fs.mkdirSync(path.join(root,'board')); }
+  catch (error) {
+    if (/** @type {NodeJS.ErrnoException} */ (error).code === 'EEXIST') refuse('有人正在这个目录建团队（或刚建好），请换一个空目录');
+    throw error;
+  }
+  /** @type {string[]} */
+  const created = ['board'];
+  /** @param {string} name */
+  const mine = name => { created.push(name); return path.join(root,name); };
   try {
-    const main = path.join(root,'main');
+    const main = mine('main');
     const repo = o.get('repo');
     if (repo) {
       const local = fs.existsSync(repo) ? path.resolve(repo) : null;
@@ -112,15 +123,16 @@ export function init(o) {
       const actor = lead || 'human';
       git(main,'-c','user.name=' + actor,'-c','user.email=' + actor + '@agents.invalid','commit','--allow-empty','-m','初始化协作仓库');
     }
-    for (const dir of ['work','board/tasks','board/topics','board/locks',...members.concat('human',manager ? [manager] : []).map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(root,dir),{recursive:true});
-    copyTools(source,path.join(root,'collab'));
-    exclusive(path.join(root,'AGENTS.md'),render(read(path.join(source,'templates/AGENTS.md')),team));
-    for (const name of ['CLAUDE.md','GEMINI.md']) exclusive(path.join(root,name),'@AGENTS.md\n');
+    fs.mkdirSync(mine('work'));
+    for (const dir of ['board/tasks','board/topics','board/locks',...members.concat('human',manager ? [manager] : []).map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(root,dir),{recursive:true});
+    copyTools(source,mine('collab'));
+    exclusive(mine('AGENTS.md'),render(read(path.join(source,'templates/AGENTS.md')),team));
+    for (const name of ['CLAUDE.md','GEMINI.md']) exclusive(mine(name),'@AGENTS.md\n');
     // team.json 最后写：有了它命令才认这是个团队，不会看到建了一半的团队。
     save(path.join(root,'board/team.json'),'team',team);
   } catch (error) {
     // 建到一半失败：清掉这次建的东西，目录回到建之前的空样子。
-    for (const name of fs.readdirSync(root)) fs.rmSync(path.join(root,name),{recursive:true,force:true,maxRetries:5,retryDelay:200});
+    for (const name of created) fs.rmSync(path.join(root,name),{recursive:true,force:true,maxRetries:5,retryDelay:200});
     throw error;
   }
   console.log('团队文件夹已建好：' + root + '\n');

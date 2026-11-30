@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "cancelled.schema.json",
+  "title": "board/tasks/<任务号>/cancelled.json：取消记录",
+  "description": "取消任务的人排他新建，只建一次，不改。存在就表示任务已取消。单独成文件，不改任务卡，避免和建任务的人同时写任务卡。",
+  "type": "object",
+  "required": ["task", "by", "at"],
+  "additionalProperties": false,
+  "properties": {
+    "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "by": { "$ref": "common.schema.json#/$defs/actorId" },
+    "at": { "$ref": "common.schema.json#/$defs/time" }
+  }
+}

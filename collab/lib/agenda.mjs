@@ -92,7 +92,7 @@ function problems(b,me,cli) {
     for (const f of findings) {
       const id = /T-[0-9]{3,}/.exec(f.where)?.[0];
       let cmd = cli + 'check', tip = '能用命令处理的就处理；是某个成员造成的，用 note 提醒他；处理不了的告诉人';
-      if (f.where === 'board/locks/merge.json') { cmd = cli + 'unlock --me ' + me; tip = '先用 status 确认没人真的在合并，再解锁'; }
+      if (f.where === 'board/locks/merge.json' || /\.merge-T-/.test(f.where)) { cmd = cli + 'unlock --me ' + me; tip = '先用 status 确认没人真的在合并，再解锁'; }
       else if (id && f.message.includes('已合并，工作树或分支没删掉')) { cmd = cli + 'merge ' + id + ' --me ' + me; tip = '重跑清理'; }
       else if (id && f.message.includes('已取消，工作树没删掉')) { cmd = cli + 'task cancel ' + id + ' --me ' + me; tip = '重跑清理'; }
       list.push({kind:'problem',...(id ? {task:id} : {}),text:'检查' + level + '：' + f.where + ' ' + f.message + '。' + tip,command:cmd});
@@ -102,8 +102,16 @@ function problems(b,me,cli) {
 }
 /** @param {Board} b @param {string} me */
 export function next(b,me) {
-  const s = snapshot(b);
   const manager = me === b.manager;
+  /** @type {ReturnType<typeof snapshot>} */
+  let s;
+  try { s = snapshot(b); }
+  catch (error) {
+    // 协作记录坏了读不出全队状态时，管理员照样能拿到检查报告去处理。
+    if (!manager) throw error;
+    const cli = cliFor(b,me);
+    return {me,actions:problems(b,me,cli),wait:cli + 'wait --me ' + me};
+  }
   const cli = cliFor(b,me);
   /** @type {Action[]} */
   const actions = [];
@@ -116,9 +124,9 @@ export function next(b,me) {
     for (const n of t.notes) {
       if (n.header.kind !== 'question') continue;
       const to = n.header.to ?? b.team.lead ?? t.card.created_by;
-      // 发给人的提问，人或管理员任何一个回过就算回了。
+      // 回复要发给提问的人才算回了；发给人的提问，人或管理员任何一个回过就算回了。
       const answerers = to === 'human' ? ['human', b.manager] : [to];
-      if (t.notes.some(later => answerers.includes(later.author) && later.time > n.time)) continue;
+      if (t.notes.some(later => answerers.includes(later.author) && later.header.to === n.author && later.time > n.time)) continue;
       const file = 'board/tasks/' + t.id + '/notes/' + n.name;
       if (to === me) action('answer',t,'回复 ' + n.author + ' 的提问：' + file + (b.team.mode === 'lead' || me === 'human' ? '；要放宽改动范围就先用 task edit 改 paths' : ''),run('note',' --kind answer --to ' + n.author + ' "<回复>"'));
       else if (manager && to === 'human') action('relay',t,'把 ' + n.author + ' 发给人的提问转告人：' + file + '；拿到人的答复后照原意回复 ' + n.author + '，不要自己替人回答',run('note',' --kind answer --to ' + n.author + ' "<人的答复>"'));

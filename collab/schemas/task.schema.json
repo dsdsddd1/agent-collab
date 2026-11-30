@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "task.schema.json",
   "title": "board/tasks/<任务号>/task.json：任务卡",
-  "description": "建任务的人写，之后也只有他（或 human）能改，整份替换。",
+  "description": "建任务的人写，之后也只有他（或 human）能改，整份替换。进行到哪一步、是否取消都不记在这里，由其他文件推出来。",
   "type": "object",
-  "required": ["id", "title", "goal", "paths", "accept", "after", "source", "status", "created_by", "created_at", "updated_at"],
+  "required": ["id", "title", "goal", "paths", "accept", "after", "source", "created_by", "created_at", "updated_at"],
   "additionalProperties": false,
   "properties": {
     "id": { "$ref": "common.schema.json#/$defs/taskId" },
@@ -38,10 +38,6 @@
         { "$ref": "common.schema.json#/$defs/topicId" },
         { "type": "null" }
       ]
-    },
-    "status": {
-      "description": "open：有效；cancelled：已取消。进行到哪一步不记在这里，由其他文件推出来。",
-      "enum": ["open", "cancelled"]
     },
     "created_by": { "$ref": "common.schema.json#/$defs/actorId" },
     "created_at": { "$ref": "common.schema.json#/$defs/time" },

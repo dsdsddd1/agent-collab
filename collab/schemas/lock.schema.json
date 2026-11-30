@@ -4,11 +4,18 @@
   "title": "board/locks/merge.json：合并锁",
   "description": "合并前排他新建，合并结束（成功或失败）就删掉。同一时间只有一个人能合并。",
   "type": "object",
-  "required": ["member", "task", "pid", "at"],
+  "required": ["member", "task", "pid", "worktree", "at"],
   "additionalProperties": false,
   "properties": {
     "member": { "$ref": "common.schema.json#/$defs/actorId" },
     "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "worktree": {
+      "description": "这次合并跑检查命令用的临时工作树（相对团队文件夹），没有检查命令时为 null。合并结束就删掉。",
+      "oneOf": [
+        { "type": "string", "pattern": "^work/\\.merge-T-[0-9]{3,}-[0-9]+$" },
+        { "type": "null" }
+      ]
+    },
     "pid": {
       "description": "持锁的进程号，方便判断锁是不是残留的。",
       "type": "integer",

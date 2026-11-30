@@ -79,12 +79,13 @@ export class Board {
     const card = record(file('task.json'), 'task');
     const claim = optional(file('claim.json'), 'claim'), progress = optional(file('progress.json'), 'progress');
     const merged = optional(file('merged.json'), 'merged');
+    const cancelled = optional(file('cancelled.json'), 'cancelled');
     const reviews = entries(file('')).filter(e => reviewName.test(e.name)).map(e => {
       const r = record(file(e.name), 'review');
       if (e.name !== 'review-' + r.reviewer + '.json' || r.task !== id) refuse('审查文件编号不一致，请运行 node collab/cli.mjs check');
       return r;
     });
-    if (card.id !== id || [claim, progress, merged].some(r => r && r.task !== id) ||
+    if (card.id !== id || [claim, progress, merged, cancelled].some(r => r && r.task !== id) ||
        (claim && (claim.branch !== 'collab/' + id || !this.team.members.includes(claim.member)))) refuse('任务记录不一致，请运行 node collab/cli.mjs check');
     const notes = fs.existsSync(file('notes')) ? entries(file('notes')).flatMap(e => {
       const m = noteName.exec(e.name);
@@ -94,7 +95,7 @@ export class Board {
     let state = 'open';
     /** @type {string|null} */
     let current = null;
-    if (card.status === 'cancelled') state = 'cancelled';
+    if (cancelled) state = 'cancelled';
     else if (merged) state = 'merged';
     else if (claim) {
       state = progress?.state === 'blocked' ? 'blocked' : 'working';
@@ -108,7 +109,7 @@ export class Board {
         }
       }
     }
-    return {id, file, card, claim, progress, reviews, merged, notes, state, owner, current, work: this.path('work', id)};
+    return {id, file, card, claim, progress, reviews, merged, cancelled, notes, state, owner, current, work: this.path('work', id)};
   }
   /** @param {string} id */
   topic(id) {

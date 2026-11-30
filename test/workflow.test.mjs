@@ -84,7 +84,9 @@ test('主控全流程、提交身份、依赖、团队内副本和安全清理',
   const main = f.loc('main'), record = f.json('board/tasks/' + one + '/merged.json');
   assert.equal(record.head,sha); assert.equal(record.merged_by,'aa');
   assert.equal(record.commit,f.git(main,'rev-parse','HEAD'));
-  assert.equal(f.git(main,'show','-s','--format=%an <%ae>'),'aa <aa@agents.invalid>');
+  assert.equal(f.git(main,'show','-s','--format=%an <%ae>|%cn <%ce>'),'bb <bb@agents.invalid>|aa <aa@agents.invalid>','作者是做任务的人，提交人是合并人');
+  assert.equal(f.git(main,'rev-list','--parents','-n','1','HEAD').split(' ').length,2,'主分支上是一个压缩提交，只有一个父提交');
+  assert.equal(f.git(main,'rev-parse','refs/collab/' + one),sha,'任务分支的完整历史留在 refs/collab');
   assert.equal(fs.readFileSync(f.loc('main/src/foo.txt'),'utf8'),'完成');
   assert.equal(fs.existsSync(f.loc('work',one)),false);
   assert.equal(f.proc('git',['show-ref','--verify','--quiet','refs/heads/collab/' + one],main).status,1);
@@ -160,18 +162,21 @@ test('合并冲突撤销、写修改意见、工作树同步后再交付',t => {
   assert.equal(fs.readFileSync(f.loc('main/both'),'utf8'),'综合两份\n');
   f.ok('check');
 });
-test('合并检查失败后主分支和索引恢复，输出只有末尾四十行',t => {
+test('合并检查在临时目录里跑：失败时主分支不变、不留文件，输出只有末尾四十行',t => {
   const f = environment(t);
-  const check = 'node -e "if(require(\'path\').basename(process.cwd())===\'main\'){for(let i=1;i<=50;i++)console.log(\'LINE_\'+i);process.exit(1)}"';
+  const check = 'node -e "if(require(\'path\').basename(process.cwd()).startsWith(\'.merge-\')){require(\'fs\').writeFileSync(\'junk.tmp\',\'x\');for(let i=1;i<=50;i++)console.log(\'LINE_\'+i);process.exit(1)}"';
   f.init('lead','--check',check); f.add('code'); f.assign(one);
   f.commit(one,'code','内容'); f.ready(one); f.approve(one);
   const main = f.loc('main'), before = f.git(main,'rev-parse','HEAD');
   const msg = f.no('merge',one,'--me','aa');
   assert.match(msg,/LINE_11\n/); assert.match(msg,/LINE_50/); assert.doesNotMatch(msg,/\nLINE_10\r?\n/);
   assert.equal(f.git(main,'rev-parse','HEAD'),before);
-  assert.equal(f.git(main,'status','--porcelain'),'');
+  assert.equal(f.git(main,'status','--porcelain','--untracked-files=all'),'');
   assert.ok(!fs.existsSync(f.loc('main/code'))); assert.ok(!fs.existsSync(f.loc('board/locks/merge.json')));
+  assert.deepEqual(fs.readdirSync(f.loc('work')),[one],'临时目录已删掉');
+  assert.equal(f.git(main,'worktree','list','--porcelain').split('worktree ').length - 1,2);
   assert.equal(f.status().tasks[0].state,'changes');
+  f.ok('check');
 });
 test('所有人同意自动结论，首轮独立发言，轮次屏障和方案引用',t => {
   const f = environment(t); f.init('peer'); f.ok('topic','open','--me','aa','--title','方案','--question','怎么做');
@@ -260,17 +265,19 @@ test('检查同时报告结构、临时文件、格式、交叉编号、主工�
   assert.ok(!errors.some(e => e.where.startsWith('.tool')));
   assert.match(f.raw('check').stderr,/^拒绝：/);
 });
-test('活动锁拒绝；进程已退出时自动撤销遗留合并并继续',t => {
-  const f = environment(t); f.init(); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
-  const rel = 'board/locks/merge.json', lock = {member:'aa',task:one,pid:process.pid,at:new Date(Date.now()-3600000).toISOString()};
+test('活动锁拒绝；持锁进程已退出时自动清掉它的锁和临时目录再合并',t => {
+  const f = environment(t); f.init('lead','--check','node --version'); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
+  const rel = 'board/locks/merge.json';
+  const lock = {member:'aa',task:one,pid:process.pid,worktree:'work/.merge-T-001-1',at:new Date(Date.now()-3600000).toISOString()};
   f.writeJson(rel,lock); assert.match(f.no('merge',one,'--me','aa'),/aa 正在合并 T-001/);
   assert.ok(JSON.parse(f.ok('check','--json')).warnings.length);
   const exited = Number(f.proc(process.execPath,['-p','process.pid']).stdout.trim());
+  f.git(f.loc('main'),'worktree','add','--detach','--',f.loc('work/.merge-T-001-1'),'HEAD');
   f.writeJson(rel,{...lock,pid:exited});
-  f.git(f.loc('main'),'-c','user.name=aa','-c','user.email=aa@agents.invalid','merge','--no-ff','--no-commit','collab/' + one);
-  assert.ok(fs.existsSync(f.loc('main/.git/MERGE_HEAD')));
-  f.merge(one);
-  assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('main/.git/MERGE_HEAD')));
+  assert.ok(JSON.parse(f.raw('check','--json').stdout).errors.some(e => /合并临时/.test(e.message)));
+  const out = f.merge(one);
+  assert.match(out,/已合并 T-001/);
+  assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('work/.merge-T-001-1')));
   f.ok('check');
 });
 test('克隆本地源、未提交改动提醒、模板渲染、主控自动加入及非空拒绝',t => {
@@ -306,16 +313,23 @@ test('取消任务先落盘，拒绝删除脏工作树，重试保留提交分�
   assert.ok(!fs.existsSync(f.loc('work',one)));
   assert.equal(f.git(f.loc('main'),'rev-parse','collab/' + one),sha);
   assert.deepEqual(JSON.parse(f.ok('check','--json')).warnings,[],'取消的任务按规定保留分支，不算残留');
+  assert.equal(f.json('board/tasks/' + one + '/cancelled.json').by,'aa');
+  f.no('task','edit',one,'--me','aa','--title','复活');
+  assert.equal(f.status().tasks[0].state,'cancelled');
 });
-test('人解锁：不管持锁进程在不在都能解，并撤销 main 里没完成的合并',t => {
+test('人和管理员解锁：不管持锁进程在不在都能解，连同临时目录和内容损坏的锁',t => {
   const f = environment(t); f.init(); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
   const rel = 'board/locks/merge.json';
-  f.writeJson(rel,{member:'aa',task:one,pid:process.pid,at:new Date().toISOString()});
-  f.git(f.loc('main'),'-c','user.name=aa','-c','user.email=aa@agents.invalid','merge','--no-ff','--no-commit','collab/' + one);
+  f.writeJson(rel,{member:'aa',task:one,pid:process.pid,worktree:'work/.merge-T-001-7',at:new Date().toISOString()});
+  f.git(f.loc('main'),'worktree','add','--detach','--',f.loc('work/.merge-T-001-7'),'HEAD');
   f.no('unlock','--me','aa');
+  assert.match(f.no('review',one,'--me','aa','--verdict','changes','--notes','x'),/正在合并/);
   assert.match(f.ok('unlock','--me','human'),/已解除/);
-  assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('main/.git/MERGE_HEAD')));
-  assert.match(f.ok('unlock','--me','human'),/没有合并锁/);
+  assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('work/.merge-T-001-7')));
+  assert.match(f.ok('unlock','--me','human'),/不用解/);
+  f.write(rel,'');
+  assert.match(f.no('merge',one,'--me','aa'),/内容损坏/);
+  assert.match(f.ok('unlock','--me','human'),/内容损坏/);
   f.merge(one); f.ok('check');
 });
 test('wait 只在出现新的待办时返回，已经知道的事不会反复叫醒',async t => {
@@ -367,4 +381,77 @@ test('管理员：只照看不干活，转告人的提问和拍板，清理残�
   f.ok('merge',one,'--me','mgr');
   f.ok('check');
   assert.deepEqual(f.next('mgr'),[]);
+});
+test('合并只把核对过的最终内容放进主分支：中间提交的越界文件、提交钩子、收窄的范围、合并中途的修改意见',t => {
+  const f = environment(t);
+  // 检查命令跑在合并临时目录里时，替人写一条"要修改"的意见，模拟合并中途有人提意见。
+  const check = 'node -e "const p=require(\'path\');if(p.basename(process.cwd()).startsWith(\'.merge-\')&&process.env.LATE_REVIEW){const fs=require(\'fs\');const d=p.join(process.cwd(),\'..\',\'..\',\'board\',\'tasks\',\'T-003\');const h=JSON.parse(fs.readFileSync(p.join(d,\'progress.json\'),\'utf8\')).head;fs.writeFileSync(p.join(d,\'review-human.json\'),JSON.stringify({task:\'T-003\',reviewer:\'human\',verdict:\'changes\',head:h,notes:\'晚到的意见\',at:new Date().toISOString()},null,2)+\'\\n\')}"';
+  f.init('lead','--check',check); f.add('inside.txt'); f.add('a.txt'); f.add('late.txt');
+  const main = f.loc('main');
+  // 1. 越界文件先提交再删掉：交付能过，但主分支历史里没有它。
+  f.assign(one); f.commit(one,'outside.txt','秘密'); f.git(f.loc('work',one),'rm','-q','outside.txt'); f.git(f.loc('work',one),'commit','-qm','删掉');
+  f.commit(one,'inside.txt','正文'); f.ready(one); f.approve(one);
+  // 2. 主仓库的 pre-commit 钩子想夹带文件。
+  fs.writeFileSync(path.join(main,'.git','hooks','pre-commit'),'#!/bin/sh\necho x > sneaky.txt && git add sneaky.txt\n');
+  f.merge(one);
+  fs.unlinkSync(path.join(main,'.git','hooks','pre-commit'));
+  assert.equal(f.git(main,'log',f.json('board/team.json').main_branch,'--format=%H','--','outside.txt','sneaky.txt'),'','主分支历史里没有越界文件和钩子夹带的文件');
+  assert.ok(!fs.existsSync(f.loc('main/sneaky.txt')));
+  // 3. 批准后范围被收窄：合并拒绝。
+  f.assign(two); f.commit(two,'a.txt','a'); f.ready(two); f.approve(two);
+  f.ok('task','edit',two,'--me','aa','--paths','b.txt');
+  assert.match(f.no('merge',two,'--me','aa'),/超出任务卡 paths：a\.txt/);
+  // 4. 合并中途有人提修改意见：合并取消，主分支不变。
+  f.assign('T-003'); f.commit('T-003','late.txt','l'); f.ready('T-003'); f.approve('T-003');
+  const before = f.git(main,'rev-parse','HEAD');
+  const r = spawnSync(process.execPath,[cli,'--team',f.root,'merge','T-003','--me','aa'],{cwd:f.dir,env:{...process.env,GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:path.join(f.dir,'global.gitconfig'),LATE_REVIEW:'1'},encoding:'utf8'});
+  assert.equal(r.status,1,r.stdout + r.stderr); assert.match(r.stderr,/新的审查意见/);
+  assert.equal(f.git(main,'rev-parse','HEAD'),before);
+  const errors = JSON.parse(f.raw('check','--json').stdout).errors;
+  assert.deepEqual(errors.map(e => e.where + ' ' + e.message),['work/T-002 改动越界：a.txt'],'只剩故意收窄范围的那一条');
+});
+test('中断恢复：主分支已经有这个任务的提交、只差记录时，补记而不重复合并（中间合并了别的任务也行）',t => {
+  const f = environment(t); f.init(); f.add('x'); f.add('y');
+  f.assign(one); const sha = f.commit(one,'x','x'); f.ready(one); f.approve(one);
+  f.assign(two); f.commit(two,'y','y'); f.ready(two); f.approve(two);
+  const main = f.loc('main');
+  // 模拟上次合并 T-001 时已经快进了主分支、没来得及写 merged.json 就被杀。
+  const tree = f.git(main,'merge-tree','--write-tree','HEAD',sha).split('\n')[0];
+  const c = f.git(main,'-c','user.name=aa','-c','user.email=aa@agents.invalid','commit-tree',tree,'-p','HEAD','-m','T-001：任务','-m','Collab-Task: T-001\nCollab-Head: ' + sha);
+  f.git(main,'merge','--ff-only','-q',c);
+  f.merge(two);
+  const out = f.merge(one);
+  assert.match(out,/已合并 T-001/);
+  assert.equal(f.json('board/tasks/' + one + '/merged.json').commit,c);
+  assert.equal(f.git(main,'rev-list','--count','HEAD'),'3','没有重复合并');
+  f.ok('check');
+});
+test('并发建团队：同一个空目录只有一个能建成，失败的那个不会删掉别人建好的东西',async t => {
+  const f = environment(t);
+  fs.mkdirSync(f.root);
+  const both = await Promise.all([1,2].map(() => f.race('init',f.root,'--mode','peer','--members','aa,bb')));
+  assert.deepEqual(both.map(r => r.code).sort(),[0,1],JSON.stringify(both));
+  f.ok('check');
+  assert.ok(fs.existsSync(f.loc('main/.git')));
+});
+test('回复只消掉对应提问人的那一条；管理员不能当拍板人；损坏的任务卡挡不住管理员的待办；main 里没完成的合并会被查出',t => {
+  const f = environment(t); f.init('peer','--manager','mgr');
+  f.no('topic','open','--me','aa','--title','t','--question','q','--decider','mgr');
+  f.add('x','human'); f.ok('claim',one,'--me','aa');
+  f.ok('note',one,'--me','aa','--kind','question','--to','human','问题一');
+  f.ok('note',one,'--me','bb','--kind','question','--to','human','问题二');
+  f.ok('note',one,'--me','mgr','--kind','answer','--to','bb','答复二');
+  const relays = f.next('mgr').filter(a => a.kind === 'relay');
+  assert.equal(relays.length,1); assert.match(relays[0].text,/aa 发给人/);
+  const main = f.loc('main');
+  const tree = f.git(main,'rev-parse','HEAD^{tree}');
+  const empty = f.git(main,'-c','user.name=x','-c','user.email=x@x.invalid','commit-tree',tree,'-p','HEAD','-m','空提交');
+  f.git(main,'-c','user.name=x','-c','user.email=x@x.invalid','merge','--no-ff','--no-commit',empty);
+  assert.ok(JSON.parse(f.raw('check','--json').stdout).errors.some(e => e.where === 'main' && /没完成的 git 合并/.test(e.message)));
+  f.git(main,'merge','--abort');
+  f.write('board/tasks/' + one + '/task.json','{');
+  const r = f.raw('next','--me','mgr','--json');
+  assert.equal(r.status,0,r.stderr);
+  assert.ok(JSON.parse(r.stdout).actions.some(a => a.kind === 'problem' && a.text.includes('task.json')));
+  f.no('next','--me','aa');
 });

@@ -57,6 +57,7 @@ export function check(root) {
   /** @type {Map<string,any>} */ const cards = new Map();
   /** @type {Map<string,any>} */ const claims = new Map();
   /** @type {Map<string,any>} */ const topics = new Map();
+  /** @type {Set<string>} */ const cancelledIds = new Set();
   for (const {name:id} of topicDirs) {
     const dir = 'board/topics/' + id, rel = dir + '/topic.json';
     const rows = directory(dir,[],['topic.json','decision.json'],e => e.isFile() && messageName.test(e.name));
@@ -67,6 +68,7 @@ export function check(root) {
       topics.set(id,t);
       if (t.id !== id) error(rel,'编号与目录不一致');
       if (team && (!member(t.opened_by) || !t.participants.every(p => member(p,false)) || (!automatic(t.decider) && !member(t.decider)))) error(rel,'发起人、参与者或拍板人不在团队内');
+      if (manager && t.decider === manager) error(rel,'管理员不能当拍板人');
     }
     /** @type {import('./board.mjs').Message[]} */ const messages = [];
     for (const e of rows) {
@@ -106,7 +108,7 @@ export function check(root) {
   }
   for (const {name:id} of taskDirs) {
     const dir = 'board/tasks/' + id, rel = dir + '/task.json';
-    const rows = directory(dir,['notes'],['task.json','claim.json','progress.json','merged.json'],e => e.isFile() && reviewName.test(e.name));
+    const rows = directory(dir,['notes'],['task.json','claim.json','progress.json','merged.json','cancelled.json'],e => e.isFile() && reviewName.test(e.name));
     if (!rows.some(e => e.name === 'task.json')) { error(rel,'任务目录里没有 task.json（如果有人正在建任务，稍后再查）'); continue; }
     inspect(rel,'task');
     const task = records.get(rel);
@@ -119,20 +121,22 @@ export function check(root) {
     }
     for (const e of rows) {
       const m = reviewName.exec(e.name);
-      if (m || ['claim.json','progress.json','merged.json'].includes(e.name)) inspect(dir + '/' + e.name,m ? 'review' : e.name.slice(0,-5));
+      if (m || ['claim.json','progress.json','merged.json','cancelled.json'].includes(e.name)) inspect(dir + '/' + e.name,m ? 'review' : e.name.slice(0,-5));
     }
-    const claim = records.get(dir + '/claim.json'), merged = records.get(dir + '/merged.json');
+    const claim = records.get(dir + '/claim.json'), merged = records.get(dir + '/merged.json'), cancelled = records.get(dir + '/cancelled.json');
+    if (cancelled) cancelledIds.add(id);
+    if (cancelled && team && !member(cancelled.by)) error(dir + '/cancelled.json','取消人不在团队内');
     if (claim) {
       claims.set(id,claim);
       if (claim.branch !== 'collab/' + id || team && (!member(claim.member,false) || !member(claim.by) ||
           claim.by !== 'human' && claim.by !== (team.mode === 'lead' ? team.lead : claim.member))) error(dir + '/claim.json','领取人、指派人或任务分支不合法');
     }
-    if (merged && (task?.status === 'cancelled' || team && (merged.merged_by !== 'human' && merged.merged_by !== (team.mode === 'lead' ? team.lead : claim?.member)))) error(dir + '/merged.json','合并人与权限或任务状态不符');
+    if (merged && (cancelled || team && (merged.merged_by !== 'human' && merged.merged_by !== (team.mode === 'lead' ? team.lead : claim?.member)))) error(dir + '/merged.json','合并人与权限或任务状态不符');
     for (const e of rows) {
       const where = dir + '/' + e.name, doc = records.get(where);
       if (!doc || e.name === 'task.json') continue;
       if (doc.task !== id) error(where,'内容任务号与目录不一致');
-      if (!claim && e.name !== 'claim.json') error(where,'缺少领取记录');
+      if (!claim && e.name !== 'claim.json' && e.name !== 'cancelled.json') error(where,'缺少领取记录');
       if (e.name === 'progress.json' && doc.member !== claim?.member) error(where,'进度作者不是领取人');
       const m = reviewName.exec(e.name);
       if (m && (m[1] !== doc.reviewer || team && (!member(doc.reviewer) || doc.reviewer !== 'human' &&
@@ -173,11 +177,12 @@ export function check(root) {
   if (team && trees) attempt('main',() => {
     if (branch(main) !== team.main_branch) error('main','未在主分支 ' + team.main_branch);
     if (!(lock && alive(lock.pid)) && dirty(main).length) error('main','有未提交或未跟踪的改动');
+    if (invoke(main,['rev-parse','--verify','--quiet','MERGE_HEAD']).status === 0) error('main','有没完成的 git 合并（协作工具不会留下这种状态），请人检查 git -C main status');
   });
   const work = list('work');
   const known = new Set([pathKey(main)]);
   for (const [id,card] of cards) {
-    const claim = claims.get(id), ended = done(id) || card.status === 'cancelled';
+    const claim = claims.get(id), ended = done(id) || cancelledIds.has(id);
     const rel = 'work/' + id, cwd = path.resolve(root,rel), key = pathKey(cwd), ref = 'refs/heads/collab/' + id;
     known.add(key);
     const exists = work.some(e => e.isDirectory() && e.name === id);
@@ -194,8 +199,15 @@ export function check(root) {
       });
     } else if (exists || registered) error(rel,'未领取任务有工作树');
   }
-  for (const e of work) if (!e.isDirectory() || !cards.has(e.name)) error('work/' + e.name,'多余工作树条目');
-  if (trees) for (const key of trees.keys()) if (!known.has(key)) error(key,'Git 登记了多余工作树');
+  // 合并时跑检查用的临时工作树：只有持锁进程还在、而且就是锁里记的那一个时才算正常。
+  const temp = lock && alive(lock.pid) && lock.worktree ? lock.worktree : null;
+  if (temp) known.add(pathKey(path.resolve(root,temp)));
+  for (const e of work) {
+    if (temp && 'work/' + e.name === temp) continue;
+    if (/^\.merge-/.test(e.name)) error('work/' + e.name,'残留的合并临时目录（上次合并被打断），确认没人在合并后用 unlock 清理');
+    else if (!e.isDirectory() || !cards.has(e.name)) error('work/' + e.name,'多余工作树条目');
+  }
+  if (trees) for (const key of trees.keys()) if (!known.has(key)) error(key,/\/\.merge-T-/.test(key) ? '残留的合并临时工作树，确认没人在合并后用 unlock 清理' : 'Git 登记了多余工作树');
   // 共同的状态推导也必须能从磁盘记录完成。
   if (team && !errors.length) attempt('board',() => {
     const b = new Board(root);

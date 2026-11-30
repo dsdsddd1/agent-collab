@@ -14,6 +14,7 @@ export function openTopic(b,o,who) {
   const decider = o.get('decider',b.team.lead ?? 'all');
   for (const p of participants) b.member(p,false);
   if (!automatic(decider)) b.member(decider);
+  if (decider === b.manager) refuse('管理员不能当拍板人；要人拍板就用 --decider human，管理员会转告');
   const card = {id,title:o.need('title'),question:o.need('question'),participants,rounds:o.integer('rounds',3),decider,
     context:o.all('context'),opened_by:who,at:now()};
   input('topic',card);
