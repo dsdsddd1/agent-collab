@@ -95,8 +95,9 @@ export class Board {
     let state = 'open';
     /** @type {string|null} */
     let current = null;
-    if (cancelled) state = 'cancelled';
-    else if (merged) state = 'merged';
+    // 主分支上的事实为准：合并记录只在主分支真有这个任务的提交时才写，所以有它就算已合并。
+    if (merged) state = 'merged';
+    else if (cancelled) state = 'cancelled';
     else if (claim) {
       state = progress?.state === 'blocked' ? 'blocked' : 'working';
       if (progress?.state === 'ready') {

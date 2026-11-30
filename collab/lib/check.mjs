@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Board, automatic, consensus, messageName, noteName, reviewName, taskId, topicId } from './board.mjs';
 import { alive, describe, entries, frontmatter, jsonText, location, read } from './files.mjs';
-import { branch, dirty, invoke, outside, pathKey, verifyMain, worktrees } from './git.mjs';
+import { branch, dirty, invoke, outside, pathKey, published, verifyMain, worktrees } from './git.mjs';
 import { issues } from './schema.mjs';
 
 /** @typedef {{where:string,message:string}} Finding */
@@ -45,12 +45,18 @@ export function check(root) {
   if (manager && team.members.includes(manager)) error('board/team.json','管理员不能同时是成员');
   if (team?.mode === 'lead' && (!member(team.lead,false) || team.peer_reviews !== 0)) error('board/team.json','主控须为成员，主控模式 peer_reviews 须为 0');
   directory('board/drafts',team ? [...team.members,'human',...(manager ? [manager] : [])] : [],[],e => !team && e.isDirectory());
-  const locks = directory('board/locks',[],['merge.json']);
-  if (locks.some(e => e.name === 'merge.json')) inspect('board/locks/merge.json','lock');
-  const lock = records.get('board/locks/merge.json');
+  const locks = directory('board/locks',[],['merge.json','recover.json']);
+  for (const name of ['merge.json','recover.json']) if (locks.some(e => e.name === name)) inspect('board/locks/' + name,'lock');
+  const lock = records.get('board/locks/merge.json'), marker = records.get('board/locks/recover.json');
+  const merging = lock && lock.action === 'merge' && alive(lock.pid) ? lock : null;
   if (lock) {
-    if (!alive(lock.pid)) warn('board/locks/merge.json','持锁进程已退出，下次 merge 会自动恢复');
-    if (Date.now() - Date.parse(lock.at) > 1800000) warn('board/locks/merge.json','合并锁已超过 30 分钟，确认停止后可用 unlock --me human');
+    if (lock.action === 'recover') error('board/locks/merge.json','锁的用途不对：recover 只能出现在 recover.json');
+    if (!alive(lock.pid)) warn('board/locks/merge.json','持锁进程已退出，下次有人拿锁时会自动清理');
+    else if (Date.now() - Date.parse(lock.at) > 1800000) warn('board/locks/merge.json','锁已拿了超过 30 分钟，确认没人在用后由人或管理员运行 unlock');
+  }
+  if (marker) {
+    if (marker.action !== 'recover') error('board/locks/recover.json','用途必须是 recover');
+    else if (!alive(marker.pid)) error('board/locks/recover.json','清理残留锁时被打断，确认没人在用后由人或管理员运行 unlock');
   }
   const taskDirs = directory('board/tasks',[],[],e => e.isDirectory() && taskId.test(e.name)).filter(e => e.isDirectory() && taskId.test(e.name));
   const topicDirs = directory('board/topics',[],[],e => e.isDirectory() && topicId.test(e.name)).filter(e => e.isDirectory() && topicId.test(e.name));
@@ -102,7 +108,7 @@ export function check(root) {
       if (d.proposal && !messages.some(m => m.id === d.proposal && m.header.stance === 'propose')) error(where,'采纳的方案不存在');
       if (d.decided_by === 'consensus') {
         if (!won || consensus(t,messages,d.round) !== d.proposal) error(where,'投票不满足自动结论');
-      } else if (d.decided_by !== 'human' && !(d.decided_by === manager && automatic(t.decider) && d.round >= t.rounds) &&
+      } else if (d.decided_by !== 'human' && !(d.decided_by === manager && (automatic(t.decider) ? d.round >= t.rounds : t.decider === 'human' && d.round >= 1)) &&
         (d.decided_by !== t.decider || !d.round)) error(where,'拍板身份或轮次不合法');
     }
   }
@@ -125,13 +131,14 @@ export function check(root) {
     }
     const claim = records.get(dir + '/claim.json'), merged = records.get(dir + '/merged.json'), cancelled = records.get(dir + '/cancelled.json');
     if (cancelled) cancelledIds.add(id);
-    if (cancelled && team && !member(cancelled.by)) error(dir + '/cancelled.json','取消人不在团队内');
+    if (cancelled && team && task && ![task.created_by,team.lead,'human'].includes(cancelled.by)) error(dir + '/cancelled.json','取消人没有权限：只有建任务的人、主控或人能取消');
     if (claim) {
       claims.set(id,claim);
       if (claim.branch !== 'collab/' + id || team && (!member(claim.member,false) || !member(claim.by) ||
           claim.by !== 'human' && claim.by !== (team.mode === 'lead' ? team.lead : claim.member))) error(dir + '/claim.json','领取人、指派人或任务分支不合法');
     }
-    if (merged && (cancelled || team && (merged.merged_by !== 'human' && merged.merged_by !== (team.mode === 'lead' ? team.lead : claim?.member)))) error(dir + '/merged.json','合并人与权限或任务状态不符');
+    if (merged && team && merged.merged_by !== 'human' && merged.merged_by !== (team.mode === 'lead' ? team.lead : claim?.member)) error(dir + '/merged.json','合并人与权限不符');
+    if (merged && cancelled) warn(dir,'任务标了取消，但其实已经合进了主分支，按已合并算');
     for (const e of rows) {
       const where = dir + '/' + e.name, doc = records.get(where);
       if (!doc || e.name === 'task.json') continue;
@@ -143,13 +150,18 @@ export function check(root) {
           (team.mode === 'lead' ? doc.reviewer !== team.lead : doc.reviewer === claim?.member)))) error(where,'审查人和文件名或权限不符');
     }
     if (rows.some(e => e.name === 'notes')) {
-      for (const e of directory(dir + '/notes',[],[],e => e.isFile() && noteName.test(e.name))) {
+      const notes = directory(dir + '/notes',[],[],e => e.isFile() && noteName.test(e.name));
+      for (const e of notes) {
         const m = noteName.exec(e.name);
         if (!m) continue;
         const where = dir + '/notes/' + e.name;
         inspect(where,'note',true);
         const note = records.get(where);
         if (team && (!member(m[2]) || note?.header.to && !member(note.header.to))) error(where,'留言人或收件人不是成员');
+      }
+      for (const e of notes) {
+        const where = dir + '/notes/' + e.name, re = records.get(where)?.header.re;
+        if (re && !(re < e.name && records.get(dir + '/notes/' + re)?.header.kind === 'question')) error(where,'re 指向的不是本任务里更早的一条提问');
       }
     }
   }
@@ -167,7 +179,10 @@ export function check(root) {
       seen.add(d);
     }
   }
-  if (lock && (!cards.has(lock.task) || team && (!member(lock.member) || lock.member === manager))) error('board/locks/merge.json','合并锁引用未知任务或成员，或者是管理员拿的锁（管理员不合并）');
+  for (const [name,l] of [['merge.json',lock],['recover.json',marker]]) {
+    // 管理员只会为重跑取消清理、或顺手清理残留锁拿锁，不合并、不审查、不改任务卡。
+    if (l && (!cards.has(l.task) || team && (!member(l.member) || l.member === manager && !['cancel','recover'].includes(l.action)))) error('board/locks/' + name,'锁引用未知任务或成员，或者是管理员拿锁去做它不该做的事');
+  }
   // 继续执行独立 Git 检查，即使协作板上另一个文件损坏。
   const main = path.resolve(root,'main');
   const trees = /** @type {Map<string,string>|undefined} */ (attempt('main',() => {
@@ -176,7 +191,7 @@ export function check(root) {
   }));
   if (team && trees) attempt('main',() => {
     if (branch(main) !== team.main_branch) error('main','未在主分支 ' + team.main_branch);
-    if (!(lock && alive(lock.pid)) && dirty(main).length) error('main','有未提交或未跟踪的改动');
+    if (!merging && dirty(main).length) error('main','有未提交或未跟踪的改动');
     if (invoke(main,['rev-parse','--verify','--quiet','MERGE_HEAD']).status === 0) error('main','有没完成的 git 合并（协作工具不会留下这种状态），请人检查 git -C main status');
   });
   const work = list('work');
@@ -187,6 +202,11 @@ export function check(root) {
     known.add(key);
     const exists = work.some(e => e.isDirectory() && e.name === id);
     const registered = trees?.has(key);
+    // 上次合并快进了主分支、没来得及写记录：主分支上的事实和协作板对不上，要补记录。正在合并这个任务时不算。
+    if (team && claim && !done(id) && trees && !(merging && merging.task === id)) attempt(rel,() => {
+      const found = published(main,team.main_branch,id,claim.base);
+      if (found) error('board/tasks/' + id,'主分支上已经有这个任务的合并提交 ' + found.commit + '，但没有合并记录（上次合并在最后一步被打断）。请能合并这个任务的人运行 merge ' + id + ' 补上记录');
+    });
     if (ended) {
       // 取消的任务按规定保留分支，只有工作树残留才提醒。
       const branchLeft = done(id) && trees && invoke(main,['show-ref','--verify','--quiet',ref]).status === 0;
@@ -200,7 +220,7 @@ export function check(root) {
     } else if (exists || registered) error(rel,'未领取任务有工作树');
   }
   // 合并时跑检查用的临时工作树：只有持锁进程还在、而且就是锁里记的那一个时才算正常。
-  const temp = lock && alive(lock.pid) && lock.worktree ? lock.worktree : null;
+  const temp = merging?.worktree ?? null;
   if (temp) known.add(pathKey(path.resolve(root,temp)));
   for (const e of work) {
     if (temp && 'work/' + e.name === temp) continue;

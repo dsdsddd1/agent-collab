@@ -1,16 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "lock.schema.json",
-  "title": "board/locks/merge.json：合并锁",
-  "description": "合并前排他新建，合并结束（成功或失败）就删掉。同一时间只有一个人能合并。",
+  "title": "board/locks/merge.json 和 board/locks/recover.json：锁",
+  "description": "merge.json 是全队唯一的一把锁：合并从头拿到尾；审查、改任务卡、取消任务只在写记录的那一下拿。排他新建，用完就删。recover.json 是清理残留锁时的标记，同一时间只有一个人在清理。",
   "type": "object",
-  "required": ["member", "task", "pid", "worktree", "at"],
+  "required": ["member", "task", "action", "pid", "worktree", "at"],
   "additionalProperties": false,
   "properties": {
     "member": { "$ref": "common.schema.json#/$defs/actorId" },
     "task": { "$ref": "common.schema.json#/$defs/taskId" },
+    "action": {
+      "description": "拿锁做什么。merge：合并；review：审查；edit：改任务卡；cancel：取消任务；recover：清理残留锁（只出现在 recover.json）。",
+      "enum": ["merge", "review", "edit", "cancel", "recover"]
+    },
     "worktree": {
-      "description": "这次合并跑检查命令用的临时工作树（相对团队文件夹），没有检查命令时为 null。合并结束就删掉。",
+      "description": "这次合并跑检查命令用的临时工作树（相对团队文件夹）。不是合并、或者没有检查命令时为 null。合并结束就删掉。",
       "oneOf": [
         { "type": "string", "pattern": "^work/\\.merge-T-[0-9]{3,}-[0-9]+$" },
         { "type": "null" }

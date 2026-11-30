@@ -1,9 +1,9 @@
 // @ts-check
 import path from 'node:path';
 import { automatic, busy, compactTime } from './board.mjs';
-import { optional } from './files.mjs';
 import { check } from './check.mjs';
 import { command } from './files.mjs';
+import { actionName, currentLock } from './locks.mjs';
 /** @typedef {import('./board.mjs').Board} Board */
 /** @typedef {ReturnType<Board['task']>} Task */
 /** @typedef {ReturnType<Board['topic']>} Topic */
@@ -47,7 +47,8 @@ export function snapshot(b) {
 /** @param {Board} b */
 export function status(b) {
   const s = snapshot(b);
-  const lock = optional(b.path('board/locks/merge.json'),'lock');
+  // 锁坏了也照样出状态，方便人看到后去 unlock。
+  const lock = currentLock(b);
   return {mode:b.team.mode,members:b.team.members,lead:b.team.lead ?? null,manager:b.manager,main_branch:b.team.main_branch,merge_lock:lock,
     tasks:s.tasks.map(t => ({id:t.id,title:t.card.title,state:t.state,owner:t.owner,waiting_for:[...new Set(s.waiting(t))],dependencies_pending:s.deps(t)})),
     topics:s.topics.map(t => {
@@ -62,7 +63,8 @@ export function status(b) {
 /** @param {ReturnType<typeof status>} s */
 export function statusText(s) {
   const lines = [(s.mode === 'lead' ? '主控模式，主控 ' + s.lead : '讨论模式') + '，成员 ' + s.members.join('、') + (s.manager ? '，管理员 ' + s.manager : '') + '，主分支 ' + s.main_branch];
-  if (s.merge_lock) lines.push('正在合并：' + s.merge_lock.member + ' 合并 ' + s.merge_lock.task + '（' + s.merge_lock.at + ' 开始）');
+  if (s.merge_lock?.broken) lines.push('锁：board/locks/merge.json 内容损坏，确认没人在用后由人或管理员运行 unlock');
+  else if (s.merge_lock) lines.push('锁：' + who(s.merge_lock.member) + ' 正在' + actionName[s.merge_lock.action] + ' ' + s.merge_lock.task + '（' + s.merge_lock.at + ' 开始）');
   lines.push('', '任务：');
   if (!s.tasks.length) lines.push('  还没有任务');
   for (const t of s.tasks) {
@@ -92,7 +94,8 @@ function problems(b,me,cli) {
     for (const f of findings) {
       const id = /T-[0-9]{3,}/.exec(f.where)?.[0];
       let cmd = cli + 'check', tip = '能用命令处理的就处理；是某个成员造成的，用 note 提醒他；处理不了的告诉人';
-      if (f.where === 'board/locks/merge.json' || /\.merge-T-/.test(f.where)) { cmd = cli + 'unlock --me ' + me; tip = '先用 status 确认没人真的在合并，再解锁'; }
+      if (f.where.startsWith('board/locks/') || /\.merge-T-/.test(f.where)) { cmd = cli + 'unlock --me ' + me; tip = '先用 status 确认没人真的在合并，再解锁'; }
+      else if (id && f.message.includes('补上记录')) { cmd = cli + 'merge ' + id + ' --me <能合并的人>'; tip = '管理员不能合并，把这条命令交给' + (b.team.mode === 'lead' ? '主控' : '做这个任务的人') + '或人去运行'; }
       else if (id && f.message.includes('已合并，工作树或分支没删掉')) { cmd = cli + 'merge ' + id + ' --me ' + me; tip = '重跑清理'; }
       else if (id && f.message.includes('已取消，工作树没删掉')) { cmd = cli + 'task cancel ' + id + ' --me ' + me; tip = '重跑清理'; }
       list.push({kind:'problem',...(id ? {task:id} : {}),text:'检查' + level + '：' + f.where + ' ' + f.message + '。' + tip,command:cmd});
@@ -124,12 +127,14 @@ export function next(b,me) {
     for (const n of t.notes) {
       if (n.header.kind !== 'question') continue;
       const to = n.header.to ?? b.team.lead ?? t.card.created_by;
-      // 回复要发给提问的人才算回了；发给人的提问，人或管理员任何一个回过就算回了。
+      // 回复由该回的人写才算回了（发给人的提问，人或管理员任何一个回都算）。
+      // 回复写了 re 的，只算回了 re 指的那一条；没写 re 的，算回了这个人之前发给他的提问。
       const answerers = to === 'human' ? ['human', b.manager] : [to];
-      if (t.notes.some(later => answerers.includes(later.author) && later.header.kind === 'answer' && later.header.to === n.author && later.time > n.time)) continue;
+      if (t.notes.some(later => answerers.includes(later.author) && later.header.kind === 'answer' && later.time > n.time &&
+        (later.header.re ? later.header.re === n.name : later.header.to === n.author))) continue;
       const file = 'board/tasks/' + t.id + '/notes/' + n.name;
-      if (to === me) action('answer',t,'回复 ' + n.author + ' 的提问：' + file + (b.team.mode === 'lead' || me === 'human' ? '；要放宽改动范围就先用 task edit 改 paths' : ''),run('note',' --kind answer --to ' + n.author + ' "<回复>"'));
-      else if (manager && to === 'human') action('relay',t,'把 ' + n.author + ' 发给人的提问转告人：' + file + '；拿到人的答复后照原意回复 ' + n.author + '，不要自己替人回答',run('note',' --kind answer --to ' + n.author + ' "<人的答复>"'));
+      if (to === me) action('answer',t,'回复 ' + n.author + ' 的提问：' + file + (b.team.mode === 'lead' || me === 'human' ? '；要放宽改动范围就先用 task edit 改 paths' : ''),run('note',' --kind answer --re ' + n.name + ' "<回复>"'));
+      else if (manager && to === 'human') action('relay',t,'把 ' + n.author + ' 发给人的提问转告人：' + file + '；拿到人的答复后照原意回复 ' + n.author + '，不要自己替人回答',run('note',' --kind answer --re ' + n.name + ' "<人的答复>"'));
     }
     if (t.state === 'approved' && !s.deps(t).length && b.canMerge(me,t.owner)) action('merge',t,t.id + ' 已批准，合并进主分支',run('merge'));
     if (['ready','changes'].includes(t.state) && s.reviewers(t).includes(me)) {
@@ -150,7 +155,7 @@ export function next(b,me) {
     const decider = s.deciding(t);
     const decide = cli + 'decide ' + t.id + ' --me ' + me + ' [--proposal <方案号>] [--summary "<结论>"]';
     if (decider === me) action('decide',t,'为 ' + t.id + ' 拍板：读 ' + file + ' 和 board/topics/' + t.id + '/ 里的发言，采纳一个方案或写下结论',decide);
-    else if (manager && decider === 'human' && automatic(t.card.decider)) action('decide',t,t.id + ' 轮数用完仍没结论：把 board/topics/' + t.id + '/ 里的各方案和最后一轮的表态整理给人，问人怎么定，再照人的决定记下；不要自己替人拿主意',decide);
+    else if (manager && decider === 'human') action('decide',t,t.id + (automatic(t.card.decider) ? ' 轮数用完仍没结论' : ' 指定由人拍板') + '：把 board/topics/' + t.id + '/ 里的各方案和' + (automatic(t.card.decider) ? '最后一轮' : '目前') + '的表态整理给人，问人怎么定，再照人的决定记下；不要自己替人拿主意',decide);
     if (t.missing.includes(me)) {
       const first = t.round === 1;
       action('say',t,'阅读 ' + file + '，参加第 ' + t.round + ' 轮：' + (first ? '自己独立写一份方案（写完前不读别人第 1 轮的发言），或弃权' : '先读 board/topics/' + t.id + '/ 里前几轮的发言，再支持、反对、提出修订版或弃权'),

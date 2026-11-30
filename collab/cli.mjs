@@ -9,7 +9,8 @@ import { check } from './lib/check.mjs';
 import { command, describe, location, refuse, Refusal } from './lib/files.mjs';
 import { init, prompt, source } from './lib/init.mjs';
 import { verifyMain } from './lib/git.mjs';
-import { merge, unlock } from './lib/merge.mjs';
+import { hold, unlock } from './lib/locks.mjs';
+import { merge } from './lib/merge.mjs';
 import { help, Options } from './lib/options.mjs';
 import { cancel, claim, note, progress, review, taskCard } from './lib/tasks.mjs';
 import { decide, openTopic, say } from './lib/topics.mjs';
@@ -74,12 +75,14 @@ async function run(argv) {
   verifyMain(b.main);
   const apply = () => {
     switch (o.action) {
-      case 'task add': case 'task edit': return taskCard(b,o,me);
-      case 'task cancel': return cancel(b,b.task(o.id()),me);
+      case 'task add': return taskCard(b,o,me);
+      // 改任务卡、审查和合并互斥：拿着锁读状态、写记录，合并的最后一步不会被插进来。
+      case 'task edit': return hold(b,me,o.id(),'edit',() => taskCard(b,o,me));
+      case 'task cancel': return cancel(b,o.id(),me);
       case 'claim': return claim(b,o,me);
       case 'progress': return progress(b,b.task(o.id()),o,me);
       case 'note': return note(b,b.task(o.id()),o,me);
-      case 'review': return review(b,b.task(o.id()),o,me);
+      case 'review': return hold(b,me,o.id(),'review',() => review(b,b.task(o.id()),o,me));
       case 'merge': return merge(b,o.id(),me);
       case 'topic open': return openTopic(b,o,me);
       case 'say': return say(b,o,me);

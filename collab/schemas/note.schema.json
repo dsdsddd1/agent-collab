@@ -12,8 +12,13 @@
       "enum": ["question", "answer", "info"]
     },
     "to": {
-      "description": "收件人。不写时：主控模式给主控，讨论模式给建任务的人。",
+      "description": "收件人。不写时：回复某条提问就发给提问的人；否则主控模式给主控，讨论模式给建任务的人。",
       "$ref": "common.schema.json#/$defs/actorId"
+    },
+    "re": {
+      "description": "回复的是哪一条提问：同一任务 notes/ 里那条提问的文件名。写了它，这条回复只算回了那一条。",
+      "type": "string",
+      "pattern": "^[0-9]{8}T[0-9]{9}Z-[a-z][a-z0-9-]{1,31}\\.md$"
     }
   }
 }

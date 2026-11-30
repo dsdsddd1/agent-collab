@@ -19,6 +19,8 @@
 
 Node.js 20 以上，git 2.38 以上。Windows、macOS、Linux 都可以。日常使用不用装任何依赖。
 
+团队文件夹要放在本地磁盘上（NTFS、APFS、ext4 等）；exFAT、FAT32 格式的 U 盘和部分网络盘不行，建队时会直接提示。
+
 ## 开始
 
 推荐让一个 Agent 当**管理员**：它替你建团队文件夹、生成开工提示、盯着进度、清理残留，有事再转告你。它自己不写代码、不领任务、不审查、不合并。
@@ -72,7 +74,7 @@ Node.js 20 以上，git 2.38 以上。Windows、macOS、Linux 都可以。日常
 
 3. 看进度：在团队文件夹里运行 `node collab/cli.mjs status`，能看到每个任务做到哪、在等谁。某个 Agent 停下来了，就让它再运行一次 `next`。
 
-4. 要你出面的事：`node collab/cli.mjs next --me human` 会列出发给你的提问和要你拍板的讨论，以及要运行的命令。合并锁残留之类的问题用 `node collab/cli.mjs check` 查。
+4. 要你出面的事：`node collab/cli.mjs next --me human` 会列出发给你的提问和要你拍板的讨论，以及要运行的命令。锁残留之类的问题用 `node collab/cli.mjs check` 查。
 
 ### 做完以后
 

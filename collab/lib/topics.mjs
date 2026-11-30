@@ -85,9 +85,10 @@ export function say(b,o,who) {
 /** @param {Board} b @param {Options} o @param {string} who */
 export function decide(b,o,who) {
   const t = b.topic(o.id());
-  const escalated = automatic(t.card.decider) && t.completed >= t.card.rounds;
-  const allowed = who === 'human' || (who === t.card.decider && t.completed > 0) || (who === b.manager && escalated);
-  if (!allowed) refuse(who === b.manager ? '管理员只能给轮数用完仍没结论的讨论记下人的决定，请运行 ' + command + 'status' : '只有人或已完成至少一轮的指定拍板人能拍板，请运行 ' + command + 'status');
+  // 管理员只替人记决定：轮数用完仍没结论的自动议题，或指定由人拍板、已完成至少一轮的议题。
+  const forHuman = automatic(t.card.decider) ? t.completed >= t.card.rounds : t.card.decider === 'human' && t.completed > 0;
+  const allowed = who === 'human' || (who === t.card.decider && t.completed > 0) || (who === b.manager && forHuman);
+  if (!allowed) refuse(who === b.manager ? '管理员只能给交给人拍板的讨论（轮数用完仍没结论，或指定由人拍板且已完成一轮）记下人的决定，请运行 ' + command + 'status' : '只有人或已完成至少一轮的指定拍板人能拍板，请运行 ' + command + 'status');
   if (t.decision || settleQuietly(t)) refuse('已有结论，请查看 board/topics/' + t.id + '/decision.json');
   const choice = o.get('proposal'), summary = o.get('summary');
   if (!choice && !summary.trim()) refuse('请指定 --proposal <方案号> 或 --summary <结论>');

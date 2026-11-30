@@ -10,11 +10,11 @@ export const usage = {
   'task edit': '<任务> --me <编号> [--title <标题>] [--goal <目标>] [--paths <范围>] [--accept <验收标准>] [--after <前置任务>]',
   'task cancel': '<任务> --me <编号>', claim: '<任务> --me <编号> [--for <领取人>]',
   progress: '<任务> --me <编号> --state working|blocked|ready [--summary <摘要>]',
-  note: '<任务> --me <编号> --kind question|answer|info [--to <编号>] <正文或 --file 文件>',
+  note: '<任务> --me <编号> --kind question|answer|info [--to <编号>] [--re <提问文件名>] <正文或 --file 文件>',
   review: '<任务> --me <编号> --verdict approve|changes [--notes <意见> 或 --file <文件>]', merge: '<任务> --me <编号>',
   'topic open': '--me <编号> --title <标题> --question <问题> [--participants <成员>] [--rounds <轮数>] [--decider <拍板人或规则>] [--context <材料>]',
   say: '<议题> --me <编号> --stance propose|support|object|pass [--on <方案>] [正文或 --file 文件]',
-  decide: '<议题> --me <编号> [--proposal <方案>] [--summary <结论>]', unlock: '--me human', help: '',
+  decide: '<议题> --me <编号> [--proposal <方案>] [--summary <结论>]', unlock: '--me <人或管理员>', help: '',
 };
 export const help = () => '团队协作命令（可用 --team <目录> 指定团队）\n' + Object.entries(usage).map(([k,v]) => command + k + ' ' + v).join('\n');
 /** @param {string} s */

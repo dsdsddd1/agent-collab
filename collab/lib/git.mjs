@@ -79,6 +79,23 @@ export function worktrees(main) {
   }
   return result;
 }
+/** 不跑项目自带 git 钩子的参数：钩子目录指向一个不存在的地方。合并往 main/ 写东西时用。
+ * @param {string} root 团队文件夹 */
+export const noHooks = root => ['-c', 'core.hooksPath=' + path.join(root, 'board', 'locks', '.no-hooks')];
+/** 主分支上这个任务的合并提交（上次合并在快进之后、写记录之前被打断时会有）。
+ * 只找领取之后（base 之后）的提交，以前别的团队在这个仓库里留下的同号提交不算。
+ * @param {string} main @param {string} mainBranch @param {string} id @param {string} base
+ * @returns {{commit:string,head:string}|null} */
+export function published(main, mainBranch, id, base) {
+  const out = git(main, 'log', '-F', '--grep=Collab-Task: ' + id,
+    '--format=%H%x00%(trailers:key=Collab-Task,valueonly,separator=)%x00%(trailers:key=Collab-Head,valueonly,separator=)%x00',
+    base + '..refs/heads/' + mainBranch, '--');
+  for (const row of out.split('\n')) {
+    const [commit, task, head] = row.split('\0').map(x => x.trim());
+    if (commit && task === id && /^[0-9a-f]{40,64}$/.test(head)) return {commit, head};
+  }
+  return null;
+}
 /** @param {string} cwd @param {string|null} cmd */
 export function runCheck(cwd, cmd) {
   if (!cmd) return;

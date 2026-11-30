@@ -66,17 +66,14 @@ const writeTemp = (file, text) => {
 /** @param {string} file */
 const taken = file => new Taken(file + ' 已存在，说明别人先写了，请运行 ' + command + 'status 后重试');
 /** 排他新建：先把完整内容写进临时文件，再用硬链接一次放到位；目标已存在就失败。
- * 进程中途被杀也不会留下写了一半的文件。
+ * 进程中途被杀也不会留下写了一半的文件。不支持硬链接的文件系统直接拒绝，不退回别的写法。
  * @param {string} file @param {string} text */
 export function exclusive(file, text) {
   const temp = writeTemp(file, text);
   try { fs.linkSync(temp, file); }
   catch (error) {
     if (hasCode(error, 'EEXIST')) throw taken(file);
-    // 不支持硬链接的文件系统（如 exFAT、FAT32）只能退回直接排他新建。
-    if (!['EPERM', 'ENOTSUP', 'ENOSYS', 'EXDEV'].some(code => hasCode(error, code))) throw error;
-    try { fs.writeFileSync(file, text, {encoding: 'utf8', flag: 'wx'}); }
-    catch (inner) { if (hasCode(inner, 'EEXIST')) throw taken(file); throw inner; }
+    refuse('无法在 ' + path.dirname(file) + ' 里排他新建文件（' + describe(error) + '）。团队文件夹要放在支持硬链接的本地磁盘上（NTFS、APFS、ext4 等），不支持 exFAT、FAT32 和部分网络盘');
   } finally { fs.rmSync(temp, {force: true}); }
 }
 /** @param {string} file @param {string} kind @param {any} data @param {boolean} [createOnly] */

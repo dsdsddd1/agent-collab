@@ -9,13 +9,15 @@ import { csv } from './options.mjs';
 export const source = fileURLToPath(new URL('../', import.meta.url));
 const modeName = mode => mode === 'lead' ? '主控模式（lead）' : '讨论模式（peer）';
 
-/** 逐项复制以保留 Unicode 路径和入口权限。
+/** 逐项复制以保留 Unicode 路径和入口权限。目标目录已经建好。
  * @param {string} from @param {string} to */
 function copyTools(from,to) {
-  fs.mkdirSync(to);
   for (const item of fs.readdirSync(from,{withFileTypes:true})) {
     const src = path.join(from,item.name), dest = path.join(to,item.name);
-    if (item.isDirectory()) copyTools(src,dest);
+    if (item.isDirectory()) {
+      fs.mkdirSync(dest);
+      copyTools(src,dest);
+    }
     else if (item.isFile()) {
       fs.copyFileSync(src,dest,fs.constants.COPYFILE_EXCL);
       fs.chmodSync(dest,fs.statSync(src).mode & 0o777);
@@ -87,6 +89,9 @@ export function init(o) {
   const team = {protocol:'agent-collab/1', mode, members, ...(lead ? {lead} : {}), ...(manager ? {manager} : {}),
     main_branch:o.get('branch','main'), check_command:o.get('check') || null,
     peer_reviews:o.integer('peer-reviews', mode === 'lead' ? 0 : 1), created_at:now()};
+  /** @param {string} name */
+  const reserved = name => { if (/^collab(\/|$)/.test(name)) refuse('主分支不能叫 collab 或以 collab/ 开头（任务分支用这个前缀），请用 --branch 换一个分支，或先在源仓库里改名'); };
+  reserved(team.main_branch);
   input('team',team);
   if (mode === 'lead' && team.peer_reviews !== 0) refuse('主控模式的 --peer-reviews 必须为 0，请重新运行 init');
   git(process.cwd(), 'check-ref-format', '--branch', team.main_branch);
@@ -104,10 +109,25 @@ export function init(o) {
   }
   /** @type {string[]} */
   const created = ['board'];
+  // 顶层条目一律排他新建，建成了才记为这次建的；出错时只删记下的，绝不碰别人放进来的东西。
   /** @param {string} name */
-  const mine = name => { created.push(name); return path.join(root,name); };
+  const makeDir = name => {
+    const dir = path.join(root,name);
+    fs.mkdirSync(dir);
+    created.push(name);
+    return dir;
+  };
+  /** @param {string} name @param {string} text */
+  const makeFile = (name,text) => {
+    exclusive(path.join(root,name),text);
+    created.push(name);
+  };
   try {
-    const main = mine('main');
+    // 先确认这块磁盘支持硬链接：只建不改的协作文件都靠它排他新建。
+    const probe = path.join(root,'board','.link-test.tmp');
+    exclusive(probe,'');
+    fs.rmSync(probe);
+    const main = makeDir('main');
     const repo = o.get('repo');
     if (repo) {
       const local = fs.existsSync(repo) ? path.resolve(repo) : null;
@@ -115,6 +135,7 @@ export function init(o) {
       git(root,'clone','--no-hardlinks',...(process.platform === 'win32' ? ['-c','core.longpaths=true'] : []),
         ...(o.has('branch') ? ['--branch',team.main_branch] : []),'--',local ?? repo,main);
       team.main_branch = branch(main);
+      reserved(team.main_branch);
       input('team',team);
     } else git(root,'init','-b',team.main_branch,'--',main);
     git(main,'config','extensions.worktreeConfig','true');
@@ -123,11 +144,11 @@ export function init(o) {
       const actor = lead || 'human';
       git(main,'-c','user.name=' + actor,'-c','user.email=' + actor + '@agents.invalid','commit','--allow-empty','-m','初始化协作仓库');
     }
-    fs.mkdirSync(mine('work'));
+    makeDir('work');
     for (const dir of ['board/tasks','board/topics','board/locks',...members.concat('human',manager ? [manager] : []).map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(root,dir),{recursive:true});
-    copyTools(source,mine('collab'));
-    exclusive(mine('AGENTS.md'),render(read(path.join(source,'templates/AGENTS.md')),team));
-    for (const name of ['CLAUDE.md','GEMINI.md']) exclusive(mine(name),'@AGENTS.md\n');
+    copyTools(source,makeDir('collab'));
+    makeFile('AGENTS.md',render(read(path.join(source,'templates/AGENTS.md')),team));
+    for (const name of ['CLAUDE.md','GEMINI.md']) makeFile(name,'@AGENTS.md\n');
     // team.json 最后写：有了它命令才认这是个团队，不会看到建了一半的团队。
     save(path.join(root,'board/team.json'),'team',team);
   } catch (error) {
