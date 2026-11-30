@@ -1,8 +1,7 @@
 // @ts-check
 import fs from 'node:fs';
-import path from 'node:path';
-import { compactTime, closed } from './board.mjs';
-import { command, input, markdown, now, publish, refuse, save } from './files.mjs';
+import { compactTime, closed, busy } from './board.mjs';
+import { claimDir, command, input, markdown, now, refuse, save } from './files.mjs';
 import { branch, dirty, git, head, invoke, outside, pathKey, runCheck, worktrees } from './git.mjs';
 import { overlaps } from './glob.mjs';
 import { csv } from './options.mjs';
@@ -25,7 +24,7 @@ function dependencies(b, after, self) {
 /** @param {Board} b @param {Options} o @param {string} who */
 export function taskCard(b,o,who) {
   const add = o.action === 'task add';
-  const id = add ? b.nextId('tasks') : o.id();
+  let id = add ? b.nextId('tasks') : o.id();
   const prev = add ? null : b.task(id);
   if (add && b.team.mode === 'lead' && !b.canMerge(who,null)) refuse('只有主控或人能创建任务，请联系主控执行 task add');
   if (prev && (closed(prev.state) || (who !== 'human' && who !== prev.card.created_by))) refuse('只有建任务的人或人能编辑未结束的任务，请运行 ' + command + 'status');
@@ -43,10 +42,18 @@ export function taskCard(b,o,who) {
     if (!closed(other.state) && other.card.paths.some(a => card.paths.some(p => overlaps(a,p)))) console.error('提醒：任务范围与 ' + other.id + ' 重叠，请核对分工。');
   }
   if (add) {
-    publish(b.root,b.file('tasks',id),dir => {
-      fs.mkdirSync(path.join(dir,'notes'));
-      save(path.join(dir,'task.json'),'task',card);
-    });
+    // 先排他建目录占住编号，别人同时建任务时换下一个号。
+    while (!claimDir(b.file('tasks',id))) {
+      id = b.nextId('tasks');
+      card.id = id;
+    }
+    try {
+      save(b.file('tasks',id,'task.json'),'task',card,true);
+      fs.mkdirSync(b.file('tasks',id,'notes'));
+    } catch (error) {
+      fs.rmSync(b.file('tasks',id),{recursive:true,force:true});
+      throw error;
+    }
   } else save(b.file('tasks',id,'task.json'),'task',card);
   console.log('已保存任务 ' + id);
 }
@@ -87,7 +94,8 @@ export function claim(b,o,who) {
   if (b.team.mode === 'peer' && o.has('for') && who !== 'human') refuse('讨论模式成员只能自己领取，请去掉 --for');
   const member = b.member(o.get('for',who),false);
   checkDependencies(b,t);
-  if (b.team.mode === 'peer' && b.ids('tasks').map(id => b.task(id)).some(other => !closed(other.state) && other.owner === member)) refuse(member + ' 还有未完成任务，请运行 ' + command + 'next --me ' + member);
+  const holding = b.team.mode === 'peer' ? b.ids('tasks').map(id => b.task(id)).find(other => busy(other.state) && other.owner === member) : null;
+  if (holding) refuse(member + ' 手上的 ' + holding.id + ' 还没交付，交付后才能再领，请运行 ' + command + 'next --me ' + member);
   const base = head(b.main,'refs/heads/' + b.team.main_branch);
   const name = 'collab/' + t.id;
   const file = t.file('claim.json');

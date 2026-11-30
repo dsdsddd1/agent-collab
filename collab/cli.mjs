@@ -6,10 +6,10 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { next, nextText, status, statusText } from './lib/agenda.mjs';
 import { Board, taskId, topicId } from './lib/board.mjs';
 import { check } from './lib/check.mjs';
-import { command, describe, location, refuse, Refusal, transaction } from './lib/files.mjs';
+import { command, describe, location, refuse, Refusal } from './lib/files.mjs';
 import { init, prompt, source } from './lib/init.mjs';
 import { verifyMain } from './lib/git.mjs';
-import { clearStale, merge, rejectLiveMerge } from './lib/merge.mjs';
+import { merge, unlock } from './lib/merge.mjs';
 import { help, Options } from './lib/options.mjs';
 import { cancel, claim, note, progress, review, taskCard } from './lib/tasks.mjs';
 import { decide, openTopic, say } from './lib/topics.mjs';
@@ -72,24 +72,14 @@ async function run(argv) {
       case 'topic open': return openTopic(b,o,me);
       case 'say': return say(b,o,me);
       case 'decide': return decide(b,o,me);
-      case 'unlock':
-        if (me !== 'human') refuse('只有人能解锁，请由人运行 ' + command + 'unlock --me human');
-        clearStale(b);
-        console.log('已检查并清除残留合并锁');
-        return;
+      case 'unlock': return unlock(b,me);
     }
   };
-  if (o.action === 'merge') transaction(b.root,'merge-slot',() => rejectLiveMerge(b));
-  if (o.action === 'unlock') transaction(b.root,'merge-slot',apply);
-  else if (o.action === 'topic open') transaction(b.root,'topic-index',apply);
-  else if (o.action === 'task add') transaction(b.root,'task-index',apply);
-  else {
-    const id = o.id(), topic = o.action === 'decide' || o.action === 'say';
-    if (!(topic ? topicId : taskId).test(id)) refuse('编号无效，请运行 ' + command + 'status');
-    const change = () => transaction(b.root,id,apply);
-    if (['claim','task edit'].includes(o.action)) transaction(b.root,'task-index',change);
-    else change();
+  if (!['unlock','topic open','task add'].includes(o.action)) {
+    const topic = o.action === 'decide' || o.action === 'say';
+    if (!(topic ? topicId : taskId).test(o.id())) refuse('编号无效，请运行 ' + command + 'status 查看编号');
   }
+  apply();
   return 0;
 }
 try { process.exitCode = await run(process.argv.slice(2)); }

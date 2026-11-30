@@ -23,7 +23,7 @@ export function check(root) {
       const doc = md ? frontmatter(raw) : JSON.parse(raw);
       const problems = issues(kind,md ? doc.header : doc);
       for (const msg of problems) error(rel,msg);
-      if (!md && raw !== jsonText(doc)) error(rel,'JSON 应为两格缩进、LF 换行并以换行结束');
+      if (!md && raw !== jsonText(doc)) warn(rel,'JSON 排版不标准（应为两格缩进、LF 换行、末尾换行），内容没问题；以后请用命令写');
       if (!problems.length) records.set(rel,doc);
     });
   }
@@ -58,6 +58,7 @@ export function check(root) {
   for (const {name:id} of topicDirs) {
     const dir = 'board/topics/' + id, rel = dir + '/topic.json';
     const rows = directory(dir,[],['topic.json','decision.json'],e => e.isFile() && messageName.test(e.name));
+    if (!rows.some(e => e.name === 'topic.json')) { error(rel,'议题目录里没有 topic.json（如果有人正在开议题，稍后再查）'); continue; }
     inspect(rel,'topic');
     const t = records.get(rel);
     if (t) {
@@ -103,6 +104,7 @@ export function check(root) {
   for (const {name:id} of taskDirs) {
     const dir = 'board/tasks/' + id, rel = dir + '/task.json';
     const rows = directory(dir,['notes'],['task.json','claim.json','progress.json','merged.json'],e => e.isFile() && reviewName.test(e.name));
+    if (!rows.some(e => e.name === 'task.json')) { error(rel,'任务目录里没有 task.json（如果有人正在建任务，稍后再查）'); continue; }
     inspect(rel,'task');
     const task = records.get(rel);
     if (task) {
@@ -171,7 +173,6 @@ export function check(root) {
   });
   const work = list('work');
   const known = new Set([pathKey(main)]);
-  const owners = new Set();
   for (const [id,card] of cards) {
     const claim = claims.get(id), ended = done(id) || card.status === 'cancelled';
     const rel = 'work/' + id, cwd = path.resolve(root,rel), key = pathKey(cwd), ref = 'refs/heads/collab/' + id;
@@ -182,8 +183,6 @@ export function check(root) {
       const retry = done(id) ? 'merge ' + id : 'task cancel ' + id;
       if (exists || registered || trees && invoke(main,['show-ref','--verify','--quiet',ref]).status === 0) warn(rel,'任务已结束，工作树或分支仍存在。可重试 ' + retry + (done(id) ? '' : '；取消任务会保留分支'));
     } else if (claim) {
-      if (team?.mode === 'peer' && owners.has(claim.member)) error(rel,'成员同时领取了多个未结束任务');
-      owners.add(claim.member);
       if (!exists || !registered || trees?.get(key) !== ref) error(rel,'任务工作树与 Git 登记或分支不符');
       if (exists && team && registered) attempt(rel,() => {
         if (branch(cwd) !== claim.branch) error(rel,'工作树当前分支不符');

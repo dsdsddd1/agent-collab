@@ -114,13 +114,30 @@ test('交付拒绝无提交、脏文件、范围外提交，已批准的提交�
   f.write('work/' + one + '/outside.txt','dirty');
   assert.match(send(),/未提交/);
 });
-test('讨论模式中并发抢同一任务、同一成员抢不同任务',async t => {
+test('讨论模式中并发抢同一任务；手上任务交付前不能再领，交付后可以',async t => {
   const f = environment(t); f.init('peer'); f.add('a','human'); f.add('b','human'); f.add('c','human');
   const results = await Promise.all(['aa','bb'].map(w => f.race('claim',one,'--me',w)));
   assert.deepEqual(results.map(r => r.code).sort(),[0,1],JSON.stringify(results));
   assert.deepEqual(fs.readdirSync(f.loc('work')),[one]);
-  const more = await Promise.all([two,'T-003'].map(id => f.race('claim',id,'--me','cc')));
-  assert.deepEqual(more.map(r => r.code).sort(),[0,1],JSON.stringify(more));
+  f.ok('claim',two,'--me','cc');
+  assert.match(f.no('claim','T-003','--me','cc'),/T-002 还没交付/);
+  f.commit(two,'b','b'); f.ready(two,'cc');
+  f.ok('claim','T-003','--me','cc');
+  f.ok('check');
+});
+test('同时建任务时编号不撞：编号目录已被占用就换下一个号',async t => {
+  const f = environment(t); f.init();
+  fs.mkdirSync(f.loc('board/tasks',one));
+  f.add('x');
+  assert.equal(f.json('board/tasks/' + two + '/task.json').id,two);
+  assert.deepEqual(f.status().tasks.map(x => x.id),[two]);
+  const r = f.raw('check','--json');
+  assert.equal(r.status,1);
+  assert.ok(JSON.parse(r.stdout).errors.some(e => e.where.includes(one) && /task\.json/.test(e.message)));
+  fs.rmdirSync(f.loc('board/tasks',one));
+  const many = await Promise.all(['A','B','C','D'].map(n => f.race('task','add','--me','aa','--title',n,'--goal','g','--paths',n,'--accept','a')));
+  assert.deepEqual(many.map(r => r.code),[0,0,0,0],JSON.stringify(many));
+  assert.deepEqual(f.status().tasks.map(x => x.id),[two,'T-003','T-004','T-005','T-006']);
   f.ok('check');
 });
 test('合并冲突撤销、写修改意见、工作树同步后再交付',t => {
@@ -200,7 +217,7 @@ test('讨论模式来源、占用、审查人数和领取人自行合并',t => {
   f.commit(one,'a','a'); f.ready(one); f.no('review',one,'--me','bb','--verdict','approve');
   f.approve(one,'aa'); assert.equal(f.status().tasks[0].state,'ready');
   assert.ok(!f.next('aa').some(a => a.kind === 'review'));
-  assert.ok(!f.next('bb').some(a => a.kind === 'claim'));
+  assert.ok(f.next('bb').some(a => a.kind === 'claim'), '交付后等审查期间可以领下一个');
   f.approve(one,'cc'); assert.equal(f.status().tasks[0].state,'approved');
   f.no('merge',one,'--me','aa'); f.merge(one,'bb');
   assert.equal(f.next('bb').at(-1).kind,'claim'); f.ok('check');
@@ -247,7 +264,7 @@ test('检查同时报告结构、临时文件、格式、交叉编号、主工�
 test('活动锁拒绝；进程已退出时自动撤销遗留合并并继续',t => {
   const f = environment(t); f.init(); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
   const rel = 'board/locks/merge.json', lock = {member:'aa',task:one,pid:process.pid,at:new Date(Date.now()-3600000).toISOString()};
-  f.writeJson(rel,lock); f.no('merge',one,'--me','aa'); f.no('unlock','--me','human');
+  f.writeJson(rel,lock); assert.match(f.no('merge',one,'--me','aa'),/aa 正在合并 T-001/);
   assert.ok(JSON.parse(f.ok('check','--json')).warnings.length);
   const exited = Number(f.proc(process.execPath,['-p','process.pid']).stdout.trim());
   f.writeJson(rel,{...lock,pid:exited});
@@ -290,4 +307,15 @@ test('取消任务先落盘，拒绝删除脏工作树，重试保留提交分�
   assert.ok(!fs.existsSync(f.loc('work',one)));
   assert.equal(f.git(f.loc('main'),'rev-parse','collab/' + one),sha);
   assert.ok(JSON.parse(f.ok('check','--json')).warnings.length);
+});
+test('人解锁：不管持锁进程在不在都能解，并撤销 main 里没完成的合并',t => {
+  const f = environment(t); f.init(); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
+  const rel = 'board/locks/merge.json';
+  f.writeJson(rel,{member:'aa',task:one,pid:process.pid,at:new Date().toISOString()});
+  f.git(f.loc('main'),'-c','user.name=aa','-c','user.email=aa@agents.invalid','merge','--no-ff','--no-commit','collab/' + one);
+  f.no('unlock','--me','aa');
+  assert.match(f.ok('unlock','--me','human'),/已解除/);
+  assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('main/.git/MERGE_HEAD')));
+  assert.match(f.ok('unlock','--me','human'),/没有合并锁/);
+  f.merge(one); f.ok('check');
 });

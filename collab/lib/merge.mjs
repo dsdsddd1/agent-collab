@@ -1,42 +1,70 @@
 // @ts-check
 import fs from 'node:fs';
-import { alive, command, describe, now, optional, refuse, save, transaction } from './files.mjs';
+import { alive, command, describe, now, optional, refuse, save, Taken } from './files.mjs';
 import { branch, dirty, git, head, identity, invoke, runCheck } from './git.mjs';
 import { checkDependencies, cleanup, verifyWork } from './tasks.mjs';
 /** @typedef {import('./board.mjs').Board} Board */
 
+/** @param {string} main */
 const pending = main => invoke(main,['rev-parse','--verify','--quiet','MERGE_HEAD']).status === 0;
-/** @param {Board} b */
-export function clearStale(b) {
+/** 撤销 main 里没完成的合并，删掉锁。只在确认持锁进程已不在、或人要求解锁时调用。
+ * @param {Board} b @param {any} lock */
+function recover(b,lock) {
   const file = b.path('board/locks/merge.json');
-  const lock = optional(file,'lock');
-  if (!lock) return;
-  if (alive(lock.pid)) refuse('合并锁由活动进程 ' + lock.pid + ' 持有，请稍后运行 ' + command + 'status 再试');
+  const again = optional(file,'lock');
+  // 读锁和动手之间锁可能已被别人清掉并重新拿走，换了就不动。
+  if (!again || again.pid !== lock.pid || again.at !== lock.at) return;
   if (pending(b.main)) {
-    if (branch(b.main) !== b.team.main_branch) refuse('残留合并位于意外分支，请由人检查 git -C main status');
+    if (branch(b.main) !== b.team.main_branch) refuse('main/ 里没完成的合并不在主分支上，请由人检查 git -C main status');
     git(b.main,'merge','--abort');
   }
-  fs.unlinkSync(file);
+  fs.rmSync(file,{force:true});
 }
-/** 同一任务的另一个 merge 也应立即看到正在使用的锁。
- * @param {Board} b */
-export function rejectLiveMerge(b) {
+/** @param {Board} b @param {string} who */
+export function unlock(b,who) {
+  if (who !== 'human') refuse('只有人能解锁，请由人运行 ' + command + 'unlock --me human');
   const lock = optional(b.path('board/locks/merge.json'),'lock');
-  if (lock && alive(lock.pid)) refuse('进程 ' + lock.pid + ' 正在合并，请稍后运行 ' + command + 'status');
+  if (!lock) { console.log('没有合并锁，不用解'); return; }
+  recover(b,lock);
+  console.log('已解除 ' + lock.member + ' 合并 ' + lock.task + ' 时留下的锁' + (alive(lock.pid) ? '（持锁进程 ' + lock.pid + ' 仍在运行，请确认它不是真的在合并）' : '') + '，main/ 里没完成的合并也已撤销');
+}
+/** @param {Board} b @param {string} who @param {string} id */
+function lockMerge(b,who,id) {
+  const file = b.path('board/locks/merge.json');
+  const lock = optional(file,'lock');
+  if (lock) {
+    if (alive(lock.pid)) refuse(lock.member + ' 正在合并 ' + lock.task + '，请稍后再运行 ' + command + 'merge ' + id + ' --me ' + who);
+    console.error('提醒：上次 ' + lock.member + ' 合并 ' + lock.task + ' 时被中途打断，现在撤销那次没完成的合并并清掉残留的锁。');
+    recover(b,lock);
+  }
+  try { save(file,'lock',{member:who,task:id,pid:process.pid,at:now()},true); }
+  catch (error) {
+    if (error instanceof Taken) refuse('有人刚刚开始合并，请稍后再运行 ' + command + 'merge ' + id + ' --me ' + who);
+    throw error;
+  }
+}
+/** 合并已经成功后清理工作树和分支；删不掉只提醒，不算失败。
+ * @param {Board} b @param {ReturnType<Board['task']>} t */
+function tidy(b,t) {
+  try { cleanup(b,t,true); return true; }
+  catch (error) {
+    console.error('提醒：' + t.id + ' 已合并，但工作树或分支没删掉：' + describe(error) + '\n处理后（例如关掉占用 work/' + t.id + ' 的程序）重新运行 ' + command + 'merge ' + t.id + ' --me <编号> 再清理。');
+    return false;
+  }
 }
 /** @param {Board} b @param {string} id @param {string} who */
 export function merge(b,id,who) {
   const t = b.task(id);
   if (!b.canMerge(who,t.owner)) refuse('没有合并权限，请运行 ' + command + 'next --me ' + who);
   if (!t.merged && t.state !== 'approved') refuse('当前提交未获足够批准，请运行 ' + command + 'status 并重新交付或审查');
+  if (t.merged) {
+    if (tidy(b,t)) console.log(id + ' 早已合并，工作树和分支已清理干净');
+    return;
+  }
   const file = b.path('board/locks/merge.json');
-  transaction(b.root,'merge-slot',() => {
-    clearStale(b);
-    save(file,'lock',{task:id,member:who,pid:process.pid,at:now()},true);
-  });
+  lockMerge(b,who,id);
   let keepLock = false;
   try {
-    if (t.merged) { cleanup(b,t,true); console.log('已检查并清理 ' + id); return; }
     checkDependencies(b,t);
     verifyWork(b,t);
     if (dirty(t.work).length || head(t.work) !== t.current) refuse('工作树有未交付改动，请在工作树运行 git status 并重新交付');
@@ -63,7 +91,7 @@ export function merge(b,id,who) {
         runCheck(b.main,b.team.check_command);
         if (git(b.main,'write-tree').trim() !== tree || git(b.main,'diff','--name-only','-z') || git(b.main,'ls-files','--others','--exclude-standard','-z')) refuse('检查期间主工作区发生额外改动，请检查 git -C main status');
         if (head(t.work) !== sha || dirty(t.work).length) refuse('检查期间任务工作树变化，请重新交付');
-        git(b.main,...actor,'commit','-m',subject,'-m','Collab-Actor: ' + who);
+        git(b.main,...actor,'commit','-m',subject,'-m',t.card.title + '（' + t.owner + ' 完成）','-m','Collab-Actor: ' + who);
       } catch (error) {
         if (pending(b.main)) {
           try { git(b.main,'merge','--abort'); }
@@ -79,7 +107,7 @@ export function merge(b,id,who) {
       }
     }
     save(t.file('merged.json'),'merged',{task:id,merged_by:mergedBy,head:sha,commit:head(b.main),at:now()},true);
-    cleanup(b,t,true);
-    console.log('已合并 ' + id + '，提交 ' + head(b.main));
-  } finally { if (!keepLock) transaction(b.root,'merge-slot',() => fs.unlinkSync(file)); }
+    console.log('已合并 ' + id + ' 到 ' + b.team.main_branch + '，提交 ' + head(b.main));
+    if (tidy(b,t)) console.log('工作树 work/' + id + ' 和分支 collab/' + id + ' 已删除');
+  } finally { if (!keepLock) fs.rmSync(file,{force:true}); }
 }

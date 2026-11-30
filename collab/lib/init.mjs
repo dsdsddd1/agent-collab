@@ -59,10 +59,11 @@ export function prompt(root, team, member) {
   if (!team.members.includes(member)) refuse('未知成员，请运行 ' + command + 'prompt 查看完整名单');
   const role = team.mode === 'peer' ? '讨论成员，参与议题、领取任务并审查其他成员的交付' :
     member === team.lead ? '主控，负责拆任务、指派、审查和合并' : '执行成员，完成主控指派的任务';
-  return ['你是 ' + member + '。本队采用' + modeName(team.mode) + '，你的角色是' + role + '。',
-    '请把团队文件夹 ' + root + ' 作为工作区打开，先读根目录的 AGENTS.md。',
-    '在团队根目录运行 ' + command + 'next --me ' + member + '，按第一条提示行动。每做完一步再运行一次。',
-    '暂无行动时运行 ' + command + 'wait --me ' + member + '。',
+  return ['你是团队成员，你的编号是 ' + member + '。本队是' + modeName(team.mode) + '，你的角色是' + role + '。',
+    '团队文件夹：' + root,
+    '把这个团队文件夹当作工作区，先完整读一遍根目录的 AGENTS.md，按它第一节核对无误后再开工。',
+    '然后在团队文件夹根目录运行 ' + command + 'next --me ' + member + '，照它列出的第一件事做；每做完一步再运行一次。',
+    '没事可做时运行 ' + command + 'wait --me ' + member + ' --timeout 240。',
     ...(member === team.lead ? ['这次的目标：（在这里写你要团队做的事）'] : [])].join('\n');
 }
 /** @param {import('./options.mjs').Options} o */
@@ -84,36 +85,36 @@ export function init(o) {
   const rel = path.relative(source, root);
   if (rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel))) refuse('团队不能建在工具目录内，请换目录执行 init');
   fs.mkdirSync(root, {recursive:true});
-  const stage = path.join(root,'.agent-collab-init');
-  fs.mkdirSync(stage);
   try {
-    const main = path.join(stage,'main');
+    const main = path.join(root,'main');
     const repo = o.get('repo');
     if (repo) {
       const local = fs.existsSync(repo) ? path.resolve(repo) : null;
       if (local && fs.statSync(local).isDirectory() && invoke(local,['rev-parse','--is-inside-work-tree']).stdout.trim() === 'true' && dirty(local).length) console.error('提醒：源仓库有未提交改动，这些改动不会带进团队。');
-      git(stage,'clone','--no-hardlinks',...(process.platform === 'win32' ? ['-c','core.longpaths=true'] : []),
+      git(root,'clone','--no-hardlinks',...(process.platform === 'win32' ? ['-c','core.longpaths=true'] : []),
         ...(o.has('branch') ? ['--branch',team.main_branch] : []),'--',local ?? repo,main);
       team.main_branch = branch(main);
       input('team',team);
-    } else git(stage,'init','-b',team.main_branch,'--',main);
+    } else git(root,'init','-b',team.main_branch,'--',main);
     git(main,'config','extensions.worktreeConfig','true');
     if (process.platform === 'win32') git(main,'config','core.longpaths','true');
     if (invoke(main,['rev-parse','--verify','HEAD']).status !== 0) {
       const actor = lead || 'human';
       git(main,'-c','user.name=' + actor,'-c','user.email=' + actor + '@agents.invalid','commit','--allow-empty','-m','初始化协作仓库');
     }
-    for (const dir of ['work','board/tasks','board/topics','board/locks',...members.concat('human').map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(stage,dir),{recursive:true});
-    copyTools(source,path.join(stage,'collab'));
-    exclusive(path.join(stage,'AGENTS.md'),render(read(path.join(source,'templates/AGENTS.md')),team));
-    for (const name of ['CLAUDE.md','GEMINI.md']) exclusive(path.join(stage,name),'@AGENTS.md\n');
-    save(path.join(stage,'board/team.json'),'team',team);
-    // 最后发布 board，命令只会发现准备完成的团队。
-    for (const name of fs.readdirSync(stage).sort((a,b) => Number(a === 'board') - Number(b === 'board'))) {
-      if (fs.existsSync(path.join(root,name))) refuse('初始化期间目录发生变化，请检查 ' + root + ' 后重新执行 init');
-      fs.renameSync(path.join(stage,name),path.join(root,name));
-    }
-  } finally { fs.rmSync(stage,{recursive:true,force:true}); }
-  console.log(members.map(m => prompt(root,team,m)).join('\n\n'));
-  if (mode === 'peer') console.log('\n人可以先运行 ' + command + 'topic open --me human --title "<目标>" --question "<需要团队讨论的问题>"');
+    for (const dir of ['work','board/tasks','board/topics','board/locks',...members.concat('human').map(m => 'board/drafts/' + m)]) fs.mkdirSync(path.join(root,dir),{recursive:true});
+    copyTools(source,path.join(root,'collab'));
+    exclusive(path.join(root,'AGENTS.md'),render(read(path.join(source,'templates/AGENTS.md')),team));
+    for (const name of ['CLAUDE.md','GEMINI.md']) exclusive(path.join(root,name),'@AGENTS.md\n');
+    // team.json 最后写：有了它命令才认这是个团队，不会看到建了一半的团队。
+    save(path.join(root,'board/team.json'),'team',team);
+  } catch (error) {
+    // 建到一半失败：清掉这次建的东西，目录回到建之前的空样子。
+    for (const name of fs.readdirSync(root)) fs.rmSync(path.join(root,name),{recursive:true,force:true,maxRetries:5,retryDelay:200});
+    throw error;
+  }
+  console.log('团队文件夹已建好：' + root + '\n');
+  console.log('下面是每个成员的开工提示。打开各家 Agent，工作区选团队文件夹本身，关掉工具自带的工作树功能，再把对应的提示粘贴进去。找不到了就在团队文件夹里运行 ' + command + 'prompt 再看。\n');
+  console.log(members.map(m => '===== ' + m + ' =====\n' + prompt(root,team,m)).join('\n\n'));
+  if (mode === 'peer') console.log('\n讨论模式可以先把目标开成第一个讨论（在团队文件夹里运行）：\n' + command + 'topic open --me human --title "<目标>" --question "<目标、约束和已知条件>"');
 }

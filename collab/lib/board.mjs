@@ -9,7 +9,10 @@ export const actorName = '(?:[a-z][a-z0-9-]{1,31})';
 export const reviewName = new RegExp('^review-(' + actorName + ')\\.json$');
 export const noteName = new RegExp('^(\\d{8}T\\d{9}Z)-(' + actorName + ')\\.md$');
 export const messageName = new RegExp('^r(\\d{2})-(' + actorName + ')\\.md$');
+/** @param {string} state */
 export const closed = state => ['cancelled', 'merged'].includes(state);
+/** 手上正在干的状态：讨论模式下有这样的任务就不能再领新的。 @param {string} state */
+export const busy = state => ['working', 'blocked', 'changes'].includes(state);
 export const compactTime = iso => iso.replace(/[-:.]/g, '');
 export const automatic = decider => ['all', 'majority'].includes(decider);
 
@@ -47,14 +50,19 @@ export class Board {
     if (!(group === 'tasks' ? taskId : topicId).test(id)) refuse('编号无效，请运行 node collab/cli.mjs status 查看编号');
     return this.path('board', group, id, file);
   }
-  /** @param {'tasks'|'topics'} group */
-  ids(group) {
+  /** 编号目录，含刚占住编号、卡片还没写好的。 @param {'tasks'|'topics'} group */
+  dirs(group) {
     return entries(this.path('board', group)).filter(e => e.isDirectory() && (group === 'tasks' ? taskId : topicId).test(e.name)).map(e => e.name)
       .sort((a,b) => Number(a.slice(2)) - Number(b.slice(2)));
   }
+  /** 已建好的任务或议题。 @param {'tasks'|'topics'} group */
+  ids(group) {
+    const card = group === 'tasks' ? 'task.json' : 'topic.json';
+    return this.dirs(group).filter(id => fs.existsSync(this.path('board', group, id, card)));
+  }
   /** @param {'tasks'|'topics'} group */
   nextId(group) {
-    const last = this.ids(group).at(-1);
+    const last = this.dirs(group).at(-1);
     return (group === 'tasks' ? 'T-' : 'D-') + String(BigInt(last?.slice(2) ?? '0') + 1n).padStart(3, '0');
   }
   canReview(who, owner) {

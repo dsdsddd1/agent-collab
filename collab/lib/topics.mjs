@@ -1,7 +1,7 @@
 // @ts-check
-import path from 'node:path';
+import fs from 'node:fs';
 import { automatic, consensus } from './board.mjs';
-import { command, input, markdown, now, publish, refuse, save } from './files.mjs';
+import { claimDir, command, input, markdown, now, refuse, save, Taken } from './files.mjs';
 import { csv } from './options.mjs';
 /** @typedef {import('./board.mjs').Board} Board */
 /** @typedef {import('./options.mjs').Options} Options */
@@ -9,7 +9,7 @@ import { csv } from './options.mjs';
 
 /** @param {Board} b @param {Options} o @param {string} who */
 export function openTopic(b,o,who) {
-  const id = b.nextId('topics');
+  let id = b.nextId('topics');
   const participants = o.has('participants') ? csv(o.need('participants')) : b.team.members;
   const decider = o.get('decider',b.team.lead ?? 'all');
   for (const p of participants) b.member(p,false);
@@ -17,7 +17,15 @@ export function openTopic(b,o,who) {
   const card = {id,title:o.need('title'),question:o.need('question'),participants,rounds:o.integer('rounds',3),decider,
     context:o.all('context'),opened_by:who,at:now()};
   input('topic',card);
-  publish(b.root,b.file('topics',id),dir => save(path.join(dir,'topic.json'),'topic',card,true));
+  while (!claimDir(b.file('topics',id))) {
+    id = b.nextId('topics');
+    card.id = id;
+  }
+  try { save(b.file('topics',id,'topic.json'),'topic',card,true); }
+  catch (error) {
+    fs.rmSync(b.file('topics',id),{recursive:true,force:true});
+    throw error;
+  }
   console.log('已开议题 ' + id);
 }
 /** @param {Topic} t @param {string} by @param {string|null} proposal @param {string} summary @param {number} round */
@@ -25,6 +33,12 @@ function conclude(t,by,proposal,summary,round) {
   const data = {topic:t.id,decided_by:by,proposal,round,summary,at:now()};
   input('decision',data);
   save(t.file('decision.json'),'decision',data,true);
+}
+/** 自动结论可能被同时发完言的另一位参与者先写了，内容相同，不算错。
+ * @param {Topic} t */
+function settleQuietly(t) {
+  try { return settle(t); }
+  catch (error) { if (error instanceof Taken) return true; throw error; }
 }
 /** @param {Topic} t */
 function settle(t) {
@@ -45,7 +59,7 @@ function proposal(t,ref,before = Infinity) {
 export function say(b,o,who) {
   const t = b.topic(o.id());
   if (!t.card.participants.includes(who)) refuse('只有议题参与者能发言，请运行 ' + command + 'status');
-  if (t.decision || settle(t)) refuse('议题已有结论，请查看 board/topics/' + t.id + '/decision.json');
+  if (t.decision || settleQuietly(t)) refuse('议题已有结论，请查看 board/topics/' + t.id + '/decision.json');
   if (t.completed >= t.card.rounds) refuse('轮次已用完，请运行 ' + command + 'next --me human');
   if (t.spoken.includes(who)) refuse('你已发言，请等本轮其他人，运行 ' + command + 'wait --me ' + who);
   const stance = o.need('stance'), on = o.get('on');
@@ -57,15 +71,21 @@ export function say(b,o,who) {
   if (['propose','object'].includes(stance) && !body.text.trim()) refuse('方案和反对意见须有正文，请给文字或 --file <草稿>');
   const id = 'r' + String(t.round).padStart(2,'0') + '-' + who;
   markdown(t.file(id + '.md'),'message',header,body.text);
-  settle(b.topic(t.id));
   body.done();
-  console.log('已记录 ' + t.id + ' 的发言 ' + id);
+  console.log('已记录 ' + t.id + ' 第 ' + t.round + ' 轮发言，方案号 ' + id);
+  const after = b.topic(t.id);
+  if (settleQuietly(after)) {
+    console.log('本轮结束，达成结论：采纳方案 ' + b.topic(t.id).decision?.proposal + '，见 board/topics/' + t.id + '/decision.json');
+  } else if (after.completed >= t.round) {
+    const decider = automatic(after.card.decider) ? '人' : ' ' + after.card.decider + ' ';
+    console.log(after.completed >= after.card.rounds ? '最后一轮结束，没有达成结论，等' + decider + '拍板' : '第 ' + t.round + ' 轮结束，没有达成结论，第 ' + (t.round + 1) + ' 轮开始');
+  }
 }
 /** @param {Board} b @param {Options} o @param {string} who */
 export function decide(b,o,who) {
   const t = b.topic(o.id());
   if (who !== 'human' && (t.card.decider !== who || !t.completed)) refuse('只有人或已完成至少一轮的指定拍板人能拍板，请运行 ' + command + 'status');
-  if (t.decision || settle(t)) refuse('已有结论，请查看 board/topics/' + t.id + '/decision.json');
+  if (t.decision || settleQuietly(t)) refuse('已有结论，请查看 board/topics/' + t.id + '/decision.json');
   const choice = o.get('proposal'), summary = o.get('summary');
   if (!choice && !summary.trim()) refuse('请指定 --proposal <方案号> 或 --summary <结论>');
   if (choice) proposal(t,choice);

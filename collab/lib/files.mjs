@@ -6,6 +6,8 @@ import { issues } from './schema.mjs';
 
 export const command = 'node collab/cli.mjs ';
 export class Refusal extends Error {}
+/** 排他新建时文件已存在。 */
+export class Taken extends Refusal {}
 /** @param {string} message @returns {never} */
 export function refuse(message) { throw new Refusal(message); }
 /** @param {unknown} error */
@@ -46,15 +48,11 @@ export function record(file, kind) {
 /** @param {string} file @param {string} kind */
 export const optional = (file, kind) => fs.existsSync(file) ? record(file, kind) : null;
 
-/** 将新任务或议题连同必需文件一次发布，读取者不会看到半张卡。
- * @param {string} root @param {string} dest @param {(dir:string)=>void} build */
-export function publish(root,dest,build) {
-  const dir = fs.mkdtempSync(location(root,'.agent-collab','new-'));
-  try {
-    build(dir);
-    if (fs.existsSync(dest)) refuse('编号已被占用，请运行 ' + command + 'status 并重试');
-    fs.renameSync(dir,dest);
-  } finally { fs.rmSync(dir,{recursive:true,force:true}); }
+/** 排他新建目录：已存在说明别人先用了这个编号，返回 false。
+ * @param {string} dir */
+export function claimDir(dir) {
+  try { fs.mkdirSync(dir); return true; }
+  catch (error) { if (hasCode(error, 'EEXIST')) return false; throw error; }
 }
 
 /** @param {string} file @param {string} text */
@@ -62,7 +60,7 @@ export function exclusive(file, text) {
   let fd;
   try { fd = fs.openSync(file, 'wx'); }
   catch (error) {
-    if (hasCode(error, 'EEXIST')) refuse(file + ' 已存在，请运行 ' + command + 'status 后重试');
+    if (hasCode(error, 'EEXIST')) throw new Taken(file + ' 已存在，说明别人先写了，请运行 ' + command + 'status 后重试');
     throw error;
   }
   try {
@@ -108,30 +106,4 @@ export function alive(pid) {
   if (pid < 1) return false;
   try { process.kill(pid, 0); return true; }
   catch (error) { return !hasCode(error, 'ESRCH'); }
-}
-/** 多文件变更用带 PID 的取号队列串行化。每个进程只改自己的票，崩溃后旧票自动失效。
- * @template T @param {string} root @param {string} scope @param {()=>T} run @returns {T} */
-export function transaction(root, scope, run) {
-  const dir = location(root, '.agent-collab', scope);
-  fs.mkdirSync(dir, {recursive: true});
-  const id = process.pid + '-' + randomUUID();
-  const name = n => path.join(dir, n + '_' + id);
-  let file = name(0);
-  exclusive(file, '');
-  const tickets = () => fs.readdirSync(dir).flatMap(item => {
-    const m = /^(\d+)_(\d+)-([a-f0-9-]{36})$/.exec(item);
-    return m && item !== path.basename(file) && alive(Number(m[2])) ? [{n: Number(m[1]), id: item.slice(item.indexOf('_')+1)}] : [];
-  });
-  try {
-    const number = tickets().reduce((max, t) => Math.max(max, t.n), 0) + 1;
-    fs.renameSync(file, name(number));
-    file = name(number);
-    const sleeper = new Int32Array(new SharedArrayBuffer(4));
-    const start = Date.now();
-    while (tickets().some(t => t.n < number || (t.n === number && t.id < id))) {
-      if (Date.now() - start > 10000) refuse('其他命令正在写协作板，请稍后运行 ' + command + 'status 并重试');
-      Atomics.wait(sleeper, 0, 0, 25);
-    }
-    return run();
-  } finally { fs.unlinkSync(file); }
 }
