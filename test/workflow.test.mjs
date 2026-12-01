@@ -317,7 +317,7 @@ test('取消任务先落盘，拒绝删除脏工作树，重试保留提交分�
   f.no('task','edit',one,'--me','aa','--title','复活');
   assert.equal(f.status().tasks[0].state,'cancelled');
 });
-test('人和管理员解锁：持锁进程还在时要指明进程号才解，连同临时目录和内容损坏的锁',t => {
+test('人和管理员解锁：持锁进程还在时不解，只有指明进程号、而且它在拿锁之后才启动（进程号被重用）才解；连同临时目录和内容损坏的锁',t => {
   const f = environment(t); f.init(); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one); f.approve(one);
   const rel = 'board/locks/merge.json';
   f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:new Date().toISOString()});
@@ -328,8 +328,11 @@ test('人和管理员解锁：持锁进程还在时要指明进程号才解，�
   assert.match(f.no('task','cancel',one,'--me','aa'),/正在合并/);
   assert.match(f.no('unlock','--me','human'),new RegExp('--pid ' + process.pid));
   assert.ok(fs.existsSync(f.loc(rel)),'没指明进程号就不解');
-  assert.ok(!fs.existsSync(f.loc('board/locks/recover.json')),'清理标记用完就删');
+  assert.deepEqual(fs.readdirSync(f.loc('board/locks')).filter(n => n.startsWith('recover-')),[],'清理标记用完就删');
   f.no('unlock','--me','human','--pid','1');
+  assert.match(f.no('unlock','--me','human','--pid',String(process.pid)),/可能就是当初那个命令/,'进程在拿锁之前就启动了，不能接管');
+  assert.ok(fs.existsSync(f.loc(rel)));
+  f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:'2000-01-01T00:00:00.000Z'});
   assert.match(f.ok('unlock','--me','human','--pid',String(process.pid)),/已解除/);
   assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('work/.merge-T-001-7')));
   assert.match(f.ok('unlock','--me','human'),/不用解/);
@@ -573,10 +576,12 @@ test('审查、改任务卡、取消和合并共用一把锁：短操作会等�
   f.ok('task','edit',one,'--me','aa','--title','新标题');
   assert.ok(!fs.existsSync(f.loc(rel)));
   f.writeJson(rel,{...lock,pid:exited});
-  f.writeJson('board/locks/recover.json',{...lock,action:'recover',pid:exited});
-  assert.match(f.no('merge',one,'--me','aa'),/recover\.json/);
-  assert.ok(JSON.parse(f.raw('check','--json').stdout).errors.some(e => e.where === 'board/locks/recover.json'));
-  assert.match(f.ok('unlock','--me','human'),/recover\.json/);
+  const stale = 'board/locks/recover-' + exited + '-0000beef.json';
+  f.writeJson(stale,{...lock,action:'recover',pid:exited});
+  assert.match(f.no('merge',one,'--me','aa'),/recover-/);
+  assert.ok(JSON.parse(f.raw('check','--json').stdout).errors.some(e => e.where === stale));
+  assert.match(f.ok('unlock','--me','human'),/recover-/);
+  assert.deepEqual(fs.readdirSync(f.loc('board/locks')),[],'残留的锁和标记都清掉了，解锁自己的标记也撤了');
   f.merge(one); f.ok('check');
 });
 test('回复用 re 指明回哪一条；取消人要有权限；指定由人拍板的讨论也由管理员转告并照人的决定记下',t => {
@@ -612,12 +617,12 @@ test('锁：一群人同时审查都能成功，不会把刚放开的锁当成�
   assert.deepEqual(reviews.map(r => r.code),[0,0,0,0],JSON.stringify(reviews));
   assert.equal(f.status().tasks[0].state,'approved');
   const exited = Number(f.proc(process.execPath,['-p','process.pid']).stdout.trim());
-  f.writeJson('board/locks/recover.json',{member:'bb',task:one,action:'recover',pid:exited,worktree:null,at:new Date().toISOString()});
-  assert.match(f.no('merge',one,'--me','aa'),/recover\.json/);
-  assert.match(f.no('review',one,'--me','bb','--verdict','approve'),/recover\.json/);
+  f.writeJson('board/locks/recover-' + exited + '-0000beef.json',{member:'bb',task:one,action:'recover',pid:exited,worktree:null,at:new Date().toISOString()});
+  assert.match(f.no('merge',one,'--me','aa'),/recover-/);
+  assert.match(f.no('review',one,'--me','bb','--verdict','approve'),/recover-/);
   assert.match(f.ok('status'),/清理标记/);
-  assert.equal(JSON.parse(f.ok('status','--json')).recover_marker.pid,exited);
-  assert.match(f.ok('unlock','--me','human'),/recover\.json/);
+  assert.equal(JSON.parse(f.ok('status','--json')).recover_markers[0].pid,exited);
+  assert.match(f.ok('unlock','--me','human'),/recover-/);
   f.merge(one,'aa'); f.ok('check');
 });
 test('领取放进锁里：领取和取消同时来只会有一个说了算；同一个成员同时领两个只成一个',async t => {
@@ -632,4 +637,34 @@ test('领取放进锁里：领取和取消同时来只会有一个说了算；�
   assert.match(both.find(r => r.code === 1)?.out ?? '',/还没交付/);
   const report = JSON.parse(f.ok('check','--json'));
   assert.deepEqual(report,{errors:[],warnings:[]});
+});
+test('清理标记每人一个：别人的标记立着时谁也拿不到锁、只能等；标记的进程号被别的程序重用时，人能证明后接管；锁和标记各自判断',async t => {
+  const f = environment(t); f.init(); f.add('x'); f.assign(one); f.commit(one,'x','x'); f.ready(one);
+  const locks = () => fs.readdirSync(f.loc('board/locks')).sort();
+  // 一个还在运行的清理（用测试进程自己的进程号）：审查要等它撤掉标记才写。
+  const cleaning = 'board/locks/recover-' + process.pid + '-0000c1ea.json';
+  f.writeJson(cleaning,{member:'aa',task:one,action:'recover',pid:process.pid,worktree:null,at:new Date().toISOString()});
+  const waiting = f.race('review',one,'--me','aa','--verdict','approve');
+  await new Promise(done => setTimeout(done,1500));
+  assert.ok(!fs.existsSync(f.loc('board/tasks',one,'review-aa.json')),'清理标记立着时还没写');
+  assert.deepEqual(locks(),[path.basename(cleaning)],'等的时候不留下自己的锁');
+  assert.match(f.no('unlock','--me','human'),new RegExp('--pid ' + process.pid),'别人正在清理时不删它的标记');
+  fs.unlinkSync(f.loc(cleaning));
+  const result = /** @type {{code:number,out:string}} */ (await waiting);
+  assert.equal(result.code,0,result.out);
+  assert.deepEqual(locks(),[]);
+  // 清理标记的进程号被一个长期运行的无关程序占着：check 提醒，unlock 不指明不删，指明了能证明是重用才删。
+  const reused = 'board/locks/recover-' + process.pid + '-0000abcd.json';
+  const old = '2000-01-01T00:00:00.000Z';
+  f.writeJson(reused,{member:'aa',task:one,action:'recover',pid:process.pid,worktree:null,at:old});
+  assert.ok(JSON.parse(f.raw('check','--json').stdout).warnings.some(w => w.where === reused && w.message.includes('--pid ' + process.pid)));
+  assert.match(f.no('unlock','--me','human'),new RegExp('--pid ' + process.pid));
+  // 同时还有一把进程号不同、进程已退出的残留锁：标记删不了，锁照样清掉。
+  const exited = Number(f.proc(process.execPath,['-p','process.pid']).stdout.trim());
+  f.writeJson('board/locks/merge.json',{member:'aa',task:one,action:'review',pid:exited,worktree:null,at:old});
+  assert.match(f.no('unlock','--me','human','--pid','1'),new RegExp('--pid ' + process.pid));
+  assert.deepEqual(locks(),[path.basename(reused)],'能删的锁先删了，删不了的标记留着');
+  assert.match(f.ok('unlock','--me','human','--pid',String(process.pid)),/recover-/);
+  assert.deepEqual(locks(),[]);
+  f.approve(one); f.merge(one); f.ok('check');
 });

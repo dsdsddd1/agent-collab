@@ -3,7 +3,7 @@ import path from 'node:path';
 import { automatic, busy, compactTime } from './board.mjs';
 import { check } from './check.mjs';
 import { command } from './files.mjs';
-import { actionName, currentLock, currentMarker } from './locks.mjs';
+import { actionName, currentLock, currentMarkers } from './locks.mjs';
 /** @typedef {import('./board.mjs').Board} Board */
 /** @typedef {ReturnType<Board['task']>} Task */
 /** @typedef {ReturnType<Board['topic']>} Topic */
@@ -48,8 +48,8 @@ export function snapshot(b) {
 export function status(b) {
   const s = snapshot(b);
   // 锁坏了也照样出状态，方便人看到后去 unlock。
-  const lock = currentLock(b), marker = currentMarker(b);
-  return {mode:b.team.mode,members:b.team.members,lead:b.team.lead ?? null,manager:b.manager,main_branch:b.team.main_branch,merge_lock:lock,recover_marker:marker,
+  const lock = currentLock(b), markers = currentMarkers(b);
+  return {mode:b.team.mode,members:b.team.members,lead:b.team.lead ?? null,manager:b.manager,main_branch:b.team.main_branch,merge_lock:lock,recover_markers:markers,
     tasks:s.tasks.map(t => ({id:t.id,title:t.card.title,state:t.state,owner:t.owner,waiting_for:[...new Set(s.waiting(t))],dependencies_pending:s.deps(t)})),
     topics:s.topics.map(t => {
       const round = t.decision && !t.spoken.length && t.completed ? t.completed : t.round;
@@ -65,8 +65,10 @@ export function statusText(s) {
   const lines = [(s.mode === 'lead' ? '主控模式，主控 ' + s.lead : '讨论模式') + '，成员 ' + s.members.join('、') + (s.manager ? '，管理员 ' + s.manager : '') + '，主分支 ' + s.main_branch];
   if (s.merge_lock?.broken) lines.push('锁：board/locks/merge.json 内容损坏，确认没人在用后由人或管理员运行 unlock');
   else if (s.merge_lock) lines.push('锁：' + who(s.merge_lock.member) + ' 正在' + actionName[s.merge_lock.action] + ' ' + s.merge_lock.task + '（' + s.merge_lock.at + ' 开始）');
-  if (s.recover_marker?.broken) lines.push('清理标记：board/locks/recover.json 内容损坏，确认没人在用后由人或管理员运行 unlock');
-  else if (s.recover_marker) lines.push('清理标记：' + who(s.recover_marker.member) + ' 正在清理残留锁（进程 ' + s.recover_marker.pid + '，' + s.recover_marker.at + ' 开始）；进程不在了就要人或管理员运行 unlock');
+  for (const m of s.recover_markers) {
+    if (m.broken) lines.push('清理标记：' + m.file + ' 内容损坏，确认没人在用后由人或管理员运行 unlock');
+    else lines.push('清理标记：' + who(m.member) + ' 正在清理残留锁（' + m.file + '，进程 ' + m.pid + '，' + m.at + ' 开始），这时谁也拿不到锁；进程不在了就要人或管理员运行 unlock');
+  }
   lines.push('', '任务：');
   if (!s.tasks.length) lines.push('  还没有任务');
   for (const t of s.tasks) {

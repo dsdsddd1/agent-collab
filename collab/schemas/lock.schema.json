@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "lock.schema.json",
-  "title": "board/locks/merge.json 和 board/locks/recover.json：锁",
-  "description": "merge.json 是全队唯一的一把锁：合并从头拿到尾；领取、报进度、审查、改任务卡、取消任务只在写记录的那一下拿。排他新建，用完就删。recover.json 是清理残留锁时的标记：它在的时候谁也不拿锁，同一时间只有一个人在清理。",
+  "title": "board/locks/merge.json 和 board/locks/recover-<进程号>-<随机数>.json：锁和清理标记",
+  "description": "merge.json 是全队唯一的一把锁：合并从头拿到尾；领取、报进度、审查、改任务卡、取消任务只在写记录的那一下拿。排他新建，用完就删。recover-*.json 是清理标记：每个要删锁的命令（清理残留锁、解锁、退回刚建的锁）立一个只属于自己的，用完自己删掉；有标记立着的时候谁也拿不稳锁。",
   "type": "object",
   "required": ["member", "task", "action", "pid", "worktree", "at"],
   "additionalProperties": false,
@@ -16,7 +16,7 @@
       ]
     },
     "action": {
-      "description": "拿锁做什么。merge：合并；claim：领取；progress：报进度；review：审查；edit：改任务卡；cancel：取消任务；recover：清理残留锁（只出现在 recover.json）。",
+      "description": "拿锁做什么。merge：合并；claim：领取；progress：报进度；review：审查；edit：改任务卡；cancel：取消任务；recover：清理残留锁（只出现在清理标记里）。",
       "enum": ["merge", "claim", "progress", "review", "edit", "cancel", "recover"]
     },
     "worktree": {

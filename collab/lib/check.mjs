@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Board, automatic, consensus, messageName, noteName, reviewName, taskId, topicId } from './board.mjs';
 import { alive, describe, entries, frontmatter, jsonText, location, read } from './files.mjs';
+import { markerName } from './locks.mjs';
 import { branch, dirty, invoke, outside, pathKey, published, verifyMain, worktrees } from './git.mjs';
 import { issues } from './schema.mjs';
 
@@ -45,18 +46,22 @@ export function check(root) {
   if (manager && team.members.includes(manager)) error('board/team.json','管理员不能同时是成员');
   if (team?.mode === 'lead' && (!member(team.lead,false) || team.peer_reviews !== 0)) error('board/team.json','主控须为成员，主控模式 peer_reviews 须为 0');
   directory('board/drafts',team ? [...team.members,'human',...(manager ? [manager] : [])] : [],[],e => !team && e.isDirectory());
-  const locks = directory('board/locks',[],['merge.json','recover.json']);
-  for (const name of ['merge.json','recover.json']) if (locks.some(e => e.name === name)) inspect('board/locks/' + name,'lock');
-  const lock = records.get('board/locks/merge.json'), marker = records.get('board/locks/recover.json');
+  const locks = directory('board/locks',[],['merge.json'],e => e.isFile() && markerName.test(e.name));
+  for (const e of locks) if (e.isFile() && (e.name === 'merge.json' || markerName.test(e.name))) inspect('board/locks/' + e.name,'lock');
+  const lock = records.get('board/locks/merge.json');
+  /** @type {[string,any][]} */
+  const markers = locks.filter(e => e.isFile() && markerName.test(e.name)).map(e => ['board/locks/' + e.name,records.get('board/locks/' + e.name)]);
   const merging = lock && lock.action === 'merge' && alive(lock.pid) ? lock : null;
   if (lock) {
-    if (lock.action === 'recover') error('board/locks/merge.json','锁的用途不对：recover 只能出现在 recover.json');
+    if (lock.action === 'recover') error('board/locks/merge.json','锁的用途不对：recover 只能出现在清理标记 recover-*.json 里');
     if (!alive(lock.pid)) warn('board/locks/merge.json','持锁进程已退出，下次有人拿锁时会自动清理');
     else if (Date.now() - Date.parse(lock.at) > 1800000) warn('board/locks/merge.json','锁已拿了超过 30 分钟，确认没人在用后由人或管理员运行 unlock');
   }
-  if (marker) {
-    if (marker.action !== 'recover') error('board/locks/recover.json','用途必须是 recover');
-    else if (!alive(marker.pid)) error('board/locks/recover.json','清理残留锁时被打断，确认没人在用后由人或管理员运行 unlock');
+  for (const [rel,marker] of markers) {
+    if (!marker) continue;
+    if (marker.action !== 'recover') error(rel,'清理标记的用途必须是 recover');
+    else if (!alive(marker.pid)) error(rel,'清理残留锁时被打断，确认没人在用后由人或管理员运行 unlock');
+    else if (Date.now() - Date.parse(marker.at) > 600000) warn(rel,'清理标记立了超过 10 分钟，期间谁也拿不到锁。确认那个进程不是协作命令（进程号被别的程序重用了）后，由人或管理员运行 unlock --pid ' + marker.pid);
   }
   const taskDirs = directory('board/tasks',[],[],e => e.isDirectory() && taskId.test(e.name)).filter(e => e.isDirectory() && taskId.test(e.name));
   const topicDirs = directory('board/topics',[],[],e => e.isDirectory() && topicId.test(e.name)).filter(e => e.isDirectory() && topicId.test(e.name));
@@ -179,10 +184,10 @@ export function check(root) {
       seen.add(d);
     }
   }
-  for (const [name,l] of [['merge.json',lock],['recover.json',marker]]) {
+  for (const [rel,l] of [['board/locks/merge.json',lock],...markers]) {
     // 管理员只会为重跑取消清理、或顺手清理残留锁拿锁，不合并、不审查、不改任务卡。
     const known = l && (l.task === null ? l.action === 'recover' : cards.has(l.task));
-    if (l && (!known || team && (!member(l.member) || l.member === manager && !['cancel','recover'].includes(l.action)))) error('board/locks/' + name,'锁引用未知任务或成员，或者是管理员拿锁去做它不该做的事');
+    if (l && (!known || team && (!member(l.member) || l.member === manager && !['cancel','recover'].includes(l.action)))) error(rel,'锁引用未知任务或成员，或者是管理员拿锁去做它不该做的事');
   }
   // 继续执行独立 Git 检查，即使协作板上另一个文件损坏。
   const main = path.resolve(root,'main');
