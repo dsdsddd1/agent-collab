@@ -102,6 +102,7 @@ function problems(b,me,cli) {
       else if (id && f.message.includes('补上记录')) { cmd = cli + 'merge ' + id + ' --me <能合并的人>'; tip = '管理员不能合并，把这条命令交给' + (b.team.mode === 'lead' ? '主控' : '做这个任务的人') + '或人去运行'; }
       else if (id && f.message.includes('已合并，工作树或分支没删掉')) { cmd = cli + 'merge ' + id + ' --me ' + me; tip = '重跑清理'; }
       else if (id && f.message.includes('已取消，工作树没删掉')) { cmd = cli + 'task cancel ' + id + ' --me ' + me; tip = '重跑清理'; }
+      else if (id && f.message.includes('领取被打断')) { cmd = cli + 'claim ' + id + (b.team.mode === 'lead' ? ' --me ' + b.team.lead + ' --for <成员>' : ' --me <成员>'); tip = '管理员不能领取任务，把这条命令交给' + (b.team.mode === 'lead' ? '主控' : '成员') + '或人去运行，或请人删掉残留工作树和分支'; }
       list.push({kind:'problem',...(id ? {task:id} : {}),text:'检查' + level + '：' + f.where + ' ' + f.message + '。' + tip,command:cmd});
     }
   }

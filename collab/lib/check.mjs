@@ -200,6 +200,7 @@ export function check(root) {
     if (!merging && dirty(main).length) error('main','有未提交或未跟踪的改动');
     if (invoke(main,['rev-parse','--verify','--quiet','MERGE_HEAD']).status === 0) error('main','有没完成的 git 合并（协作工具不会留下这种状态），请人检查 git -C main status');
   });
+  const claiming = lock && lock.action === 'claim' && alive(lock.pid) ? lock : null;
   const work = list('work');
   const known = new Set([pathKey(main)]);
   for (const [id,card] of cards) {
@@ -223,7 +224,7 @@ export function check(root) {
         if (branch(cwd) !== claim.branch) error(rel,'工作树当前分支不符');
         for (const name of outside(cwd,team.main_branch,card.paths)) error(rel,'改动越界：' + name);
       });
-    } else if (exists || registered) error(rel,'未领取任务有工作树');
+    } else if ((exists || registered) && claiming?.task !== id) error(rel,'未领取任务有工作树（可能是上次领取被打断留下的）：重新运行 claim ' + id + ' 会接着用；不想要就请人删掉 work/' + id + ' 和分支 collab/' + id);
   }
   // 合并时跑检查用的临时工作树：只有持锁进程还在、而且就是锁里记的那一个时才算正常。
   const temp = merging?.worktree ?? null;

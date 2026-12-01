@@ -102,15 +102,16 @@ export function cancel(b,id,who) {
     const t = b.task(id);
     const retry = who === b.manager && t.state === 'cancelled';
     if (t.merged || (!retry && ![t.card.created_by,b.team.lead,'human'].includes(who))) refuse('只有建任务的人、主控或人能取消未合并任务' + (who === b.manager ? '；管理员只能对已取消的任务重跑清理' : '') + '，请查看 ' + command + 'status');
+    unrecorded(b,t,'取消');
     if (!t.cancelled) {
-      unrecorded(b,t,'取消');
       // 取消单独记一个只建不改的文件，不改任务卡，免得和建任务的人同时写任务卡。
       try { save(t.file('cancelled.json'),'cancelled',{task:id,by:who,at:now()},true); }
       catch (error) { if (!(error instanceof Taken)) throw error; }
     }
     return t;
   });
-  if (t.claim) cleanup(b,t,null);
+  // 没领取记录也看一眼：领取被打断、留下了工作树时，取消顺手安全删掉它。
+  cleanup(b,t,null);
   console.log('已取消 ' + id + '，已有任务分支会保留。');
 }
 /** 拿着锁领取：领取的同时不会有人取消这个任务，讨论模式下同一个成员也不会同时领到两个。
@@ -129,34 +130,82 @@ function claimLocked(b,o,who) {
   checkDependencies(b,t);
   const holding = b.team.mode === 'peer' ? b.ids('tasks').map(id => b.task(id)).find(other => busy(other.state) && other.owner === member) : null;
   if (holding) refuse(member + ' 手上的 ' + holding.id + ' 还没交付，交付后才能再领，请运行 ' + command + 'next --me ' + member);
-  const base = head(b.main,'refs/heads/' + b.team.main_branch);
+  const mainRef = 'refs/heads/' + b.team.main_branch;
   const name = 'collab/' + t.id, ref = 'refs/heads/' + name;
-  // 任务分支必须由这次领取新建。已经有同名分支（不是协作命令建的）就停下，免得建到一半失败时删了它。
-  const exists = () => refuse('分支 ' + name + ' 已经存在，不是这次领取建的。请人检查 git -C main branch，把它改名或删掉后再领取');
-  if (invoke(b.main,['show-ref','--verify','--quiet',ref]).status === 0) exists();
-  const file = t.file('claim.json');
-  save(file,'claim',{task:t.id, member, by:who, branch:name, base, at:now()},true);
-  let created = false;
+  const key = pathKey(t.work);
+  const trees = worktrees(b.main);
+  const branchExists = invoke(b.main,['show-ref','--verify','--quiet',ref]).status === 0;
+  let base;
+  if (branchExists) {
+    // 已有同名分支时，只有它没有主分支之外的提交、且没在别的工作树里检出，才接着用（上次领取被打断留下的）。
+    if (invoke(b.main,['merge-base','--is-ancestor',ref,mainRef]).status !== 0) {
+      refuse('分支 ' + name + ' 已经存在，且包含主分支之外的提交。请人检查 git -C main branch，把它改名或删掉后再领取');
+    }
+    if ([...trees.entries()].some(([k,v]) => v === ref && k !== key)) {
+      refuse('分支 ' + name + ' 已经存在，且已在 work/' + t.id + ' 以外的工作树里检出。请人检查 git -C main worktree list，处理后再领取');
+    }
+    base = head(b.main,ref);
+  } else {
+    base = head(b.main,mainRef);
+  }
+  const registered = trees.has(key);
+  const dirExists = fs.existsSync(t.work);
+  let reuseWorktree = false;
+  if (registered) {
+    // 已登记的工作树，只有登记在当前任务分支上、HEAD 等于分支当前提交、工作树干净时才接着用。
+    const isDir = !!fs.lstatSync(t.work,{throwIfNoEntry:false})?.isDirectory();
+    const common = isDir ? invoke(t.work,['rev-parse','--path-format=absolute','--git-common-dir']) : null;
+    const sameRepo = !!common && common.status === 0 && pathKey(common.stdout.trim()) === pathKey(b.path('main/.git'));
+    const curBranch = sameRepo ? invoke(t.work,['branch','--show-current']) : null;
+    const curHead = sameRepo ? invoke(t.work,['rev-parse','--verify','HEAD^{commit}']) : null;
+    let clean = false;
+    if (branchExists && trees.get(key) === ref && sameRepo &&
+        curBranch?.status === 0 && curBranch.stdout.trim() === name &&
+        curHead?.status === 0 && curHead.stdout.trim() === base) {
+      try { clean = !dirty(t.work).length; } catch {}
+    }
+    if (clean) reuseWorktree = true;
+    else refuse('work/' + t.id + ' 已在 Git 里登记，但状态不干净或不在分支 ' + name + ' 的当前提交上。请人检查 work/' + t.id + '，用 git -C main worktree remove ../work/' + t.id + ' 删掉后再领取');
+  } else if (dirExists) {
+    refuse('work/' + t.id + ' 已存在，但未在 Git 里登记（不是协作命令建的）。请人检查并挪走或删掉后再领取');
+  }
+  let branchCreated = false, worktreeCreated = false;
   try {
-    // 「分支不存在才建」一步完成：建成了，这个分支就一定是这次建的。
-    if (invoke(b.main,['update-ref',ref,base,'']).status !== 0) exists();
-    created = true;
-    git(b.main,'worktree','add','--',t.work,name);
+    if (!branchExists) {
+      // 「分支不存在才建」一步完成：建成了，这个分支就一定是这次建的。
+      if (invoke(b.main,['update-ref',ref,base,'']).status !== 0) {
+        refuse('分支 ' + name + ' 已经存在，不是这次领取建的。请人检查 git -C main branch，把它改名或删掉后再领取');
+      }
+      branchCreated = true;
+    }
+    if (!reuseWorktree) {
+      worktreeCreated = true;
+      git(b.main,'worktree','add','--',t.work,name);
+    }
     git(t.work,'config','--worktree','user.name',member);
     git(t.work,'config','--worktree','user.email',member + '@agents.invalid');
+    // 领取记录最后排他写：写成功之前任务仍是 open，不会被 next 叫去开工。
+    save(t.file('claim.json'),'claim',{task:t.id, member, by:who, branch:name, base, at:now()},true);
   } catch (error) {
-    // 建到一半失败（比如项目的 post-checkout 钩子报错）时，回到领取前。工作树是这条命令几秒前刚建的，
-    // 还停在 base 上，里面只有检出的文件和钩子生成的东西，没有任何人的工作，可以强删。
-    if (created && worktrees(b.main).get(pathKey(t.work)) === ref && invoke(t.work,['rev-parse','HEAD']).stdout.trim() === base) {
-      invoke(b.main,['worktree','remove','--force','--',t.work]);
-      invoke(b.main,['worktree','prune']);
-    }
-    if (worktrees(b.main).has(pathKey(t.work))) {
-      // 工作树删不掉（比如文件被占用）：保留领取记录，和磁盘上的工作树对得上，交给人处理。
-      refuse('领取没完成：' + describe(error) + '\nwork/' + t.id + ' 已经建了但删不掉，领取记录保留。请人检查 work/' + t.id + ' 后决定继续做还是取消任务');
-    }
-    if (created) invoke(b.main,['update-ref','-d',ref,base]);
-    fs.unlinkSync(file);
+    // 建到一半失败（比如项目的 post-checkout 钩子报错）时，只回滚这次建的。
+    // 这时 claim.json 还没写，没人被告知去那里开工，这次建的工作树还停在起点上时只有检出的文件和钩子生成的东西，可以强删。
+    let leftover = false;
+    try {
+      if (worktreeCreated && worktrees(b.main).get(key) === ref &&
+          fs.lstatSync(t.work,{throwIfNoEntry:false})?.isDirectory() &&
+          invoke(t.work,['rev-parse','--verify','HEAD^{commit}']).stdout.trim() === base) {
+        invoke(b.main,['worktree','remove','--force','--',t.work]);
+        invoke(b.main,['worktree','prune']);
+      }
+      const gone = !fs.existsSync(t.work) && !worktrees(b.main).has(key);
+      if (worktreeCreated && !gone) leftover = true;
+      if (branchCreated) {
+        if (gone) {
+          if (invoke(b.main,['update-ref','-d',ref,base]).status !== 0) leftover = true;
+        } else leftover = true;
+      }
+    } catch { leftover = true; }
+    if (leftover) refuse('领取没完成：' + describe(error) + '。重新运行 ' + command + 'claim 会接着用留下的分支和工作树；不想要就请人删掉 work/' + t.id + ' 和分支 ' + name);
     throw error;
   }
   console.log((member === who ? member + ' 已领取 ' : '已把 ' + t.id + ' 指派给 ' + member + '：') + (member === who ? t.id + '，' : '') + '工作树 work/' + t.id + '，分支 collab/' + t.id);
@@ -183,6 +232,7 @@ export function progress(b,id,o,who) {
   /** @type {string|null} */
   let current = null;
   if (state === 'ready') {
+    unrecorded(b,first,'报进度');
     current = delivery(b,first);
     runCheck(first.work,b.team.check_command);
   }

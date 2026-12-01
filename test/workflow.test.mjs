@@ -475,7 +475,7 @@ test('合并跑检查的临时目录不跑项目自带的 git 钩子',t => {
   assert.match(f.merge(one),/已合并 T-001/);
   f.ok('check');
 });
-test('删工作树前自己查未跟踪文件，不受用户设置影响；主分支不能用 collab 前缀；任务分支已存在就不领；领取失败只删这次建的；建队失败目录回到空的',t => {
+test('删工作树前自己查未跟踪文件，不受用户设置影响；主分支不能用 collab 前缀；任务分支有主分支之外的提交就不领；领取失败只删这次建的；建队失败目录回到空的',t => {
   const f = environment(t);
   assert.match(f.no('init',f.root,'--mode','peer','--members','aa,bb','--branch','collab/main'),/collab/);
   assert.match(f.no('init',f.root,'--mode','peer','--members','aa,bb','--branch','Collab/T-001'),/collab/);
@@ -487,17 +487,20 @@ test('删工作树前自己查未跟踪文件，不受用户设置影响；主�
   assert.deepEqual(fs.readdirSync(f.root),[]);
   f.init(); f.add('x');
   const main = f.loc('main');
-  f.git(main,'branch','collab/' + one);
+  const extra = f.git(main,'-c','user.name=x','-c','user.email=x@x.invalid','commit-tree','HEAD^{tree}','-p','HEAD','-m','外部提交');
+  f.git(main,'update-ref','refs/heads/collab/' + one,extra);
   assert.match(f.no('claim',one,'--me','aa','--for','bb'),/已经存在/);
   assert.ok(!fs.existsSync(f.loc('board/tasks',one,'claim.json')));
-  f.git(main,'rev-parse','--verify','refs/heads/collab/' + one);
+  assert.equal(f.git(main,'rev-parse','--verify','refs/heads/collab/' + one),extra);
   f.git(main,'branch','-D','collab/' + one);
-  fs.writeFileSync(path.join(main,'.git','hooks','post-checkout'),'#!/bin/sh\nexit 1\n');
+  const hook = path.join(main,'.git','hooks','post-checkout');
+  fs.writeFileSync(hook,'#!/bin/sh\nexit 1\n');
+  fs.chmodSync(hook,0o755);
   f.no('claim',one,'--me','aa','--for','bb');
   assert.ok(!fs.existsSync(f.loc('board/tasks',one,'claim.json'))); assert.ok(!fs.existsSync(f.loc('work',one)));
   assert.equal(f.proc('git',['show-ref','--verify','--quiet','refs/heads/collab/' + one],main).status,1);
   f.git(main,'rev-parse','--verify','refs/heads/main');
-  fs.unlinkSync(path.join(main,'.git','hooks','post-checkout'));
+  fs.unlinkSync(hook);
   f.assign(one);
   f.git(main,'config','status.showUntrackedFiles','no');
   f.write('work/' + one + '/stray.txt','别删我');
@@ -507,6 +510,144 @@ test('删工作树前自己查未跟踪文件，不受用户设置影响；主�
   f.ok('task','cancel',one,'--me','aa');
   assert.ok(!fs.existsSync(f.loc('work',one)));
   f.ok('check');
+});
+test('领取记录最后写：post-checkout 钩子运行时任务仍是 open、next 没有开工、check 不报错，失败回滚干净',t => {
+  const f = environment(t); f.init(); f.add('x');
+  const main = f.loc('main');
+  const out = path.join(f.dir,'hook-probe.json');
+  const probe = path.join(f.dir,'probe.mjs');
+  fs.writeFileSync(probe,
+    "import { spawnSync } from 'node:child_process';\n" +
+    "import fs from 'node:fs';\n" +
+    'const cli = ' + JSON.stringify(cli) + ', root = ' + JSON.stringify(f.root) + ';\n' +
+    "const run = (...args) => spawnSync(process.execPath, [cli, '--team', root, ...args], {encoding:'utf8', windowsHide:true});\n" +
+    "const next = run('next', '--me', 'bb', '--json');\n" +
+    "const status = run('status', '--json');\n" +
+    "const check = run('check', '--json');\n" +
+    'fs.writeFileSync(' + JSON.stringify(out) + ', JSON.stringify({next:JSON.parse(next.stdout), status:JSON.parse(status.stdout), check:{code:check.status, body:JSON.parse(check.stdout)}}));\n' +
+    'process.exit(1);\n'
+  );
+  const sh = p => "'" + p.split(path.sep).join('/').replaceAll("'", "'\\''") + "'";
+  const hook = path.join(main,'.git','hooks','post-checkout');
+  fs.writeFileSync(hook,'#!/bin/sh\n' + sh(process.execPath) + ' ' + sh(probe) + '\n');
+  fs.chmodSync(hook,0o755);
+  f.no('claim',one,'--me','aa','--for','bb');
+  const seen = JSON.parse(fs.readFileSync(out,'utf8'));
+  assert.equal(seen.status.tasks[0].state,'open','钩子运行时还没有写 claim.json');
+  assert.ok(!seen.next.actions.some(a => a.kind === 'continue' && a.task === one),'钩子运行时不会被叫去开工');
+  assert.equal(seen.check.code,0,'正在领取时 check 不报未领取工作树');
+  assert.deepEqual(seen.check.body,{errors:[],warnings:[]});
+  assert.ok(!fs.existsSync(f.loc('board/tasks',one,'claim.json')));
+  assert.ok(!fs.existsSync(f.loc('work',one)));
+  assert.equal(f.proc('git',['show-ref','--verify','--quiet','refs/heads/collab/' + one],main).status,1);
+  fs.unlinkSync(hook);
+  f.assign(one);
+  assert.equal(f.status().tasks[0].state,'working');
+  assert.equal(f.next('bb')[0].kind,'continue');
+  f.ok('check');
+});
+test('领取中断恢复：接着用干净的遗留分支和工作树，base 记分支当前提交；拒绝外部提交、别处检出、脏工作树和未登记目录',t => {
+  const f = environment(t); f.init('lead','--manager','mgr');
+  f.add('a'); f.add('b'); f.add('c'); f.add('d');
+  const main = f.loc('main');
+  const as = ['-c','user.name=x','-c','user.email=x@x.invalid'];
+  const older = f.git(main,'rev-parse','HEAD');
+  f.git(main,...as,'commit','--allow-empty','-qm','推进主分支');
+  const latest = f.git(main,'rev-parse','HEAD');
+  assert.notEqual(older,latest);
+  // 1. 遗留分支（指向更早的主分支提交）+ 干净的已登记工作树 + 死进程 claim 锁，没有 claim.json。
+  f.git(main,'branch','collab/' + one,older);
+  f.git(main,'worktree','add','--',f.loc('work',one),'collab/' + one);
+  const exited = Number(f.proc(process.execPath,['-p','process.pid']).stdout.trim());
+  f.writeJson('board/locks/merge.json',{member:'aa',task:one,action:'claim',pid:exited,worktree:null,at:new Date().toISOString()});
+  const bad = f.raw('check','--json');
+  assert.equal(bad.status,1);
+  assert.ok(JSON.parse(bad.stdout).errors.some(e => e.where === 'work/' + one && /领取被打断/.test(e.message) && /claim T-001/.test(e.message)));
+  assert.ok(f.next('mgr').some(a => a.kind === 'problem' && a.task === one && a.command.includes('claim T-001 --me aa --for')));
+  f.assign(one);
+  assert.equal(f.json('board/tasks/' + one + '/claim.json').base,older,'base 记成遗留分支当前指向的提交');
+  assert.equal(f.git(f.loc('work',one),'rev-parse','HEAD'),older,'不移动遗留分支');
+  assert.equal(f.git(f.loc('work',one),'config','--get','user.name'),'bb');
+  assert.deepEqual(JSON.parse(f.ok('check','--json')),{errors:[],warnings:[]});
+  // 2. 只有遗留分支没有工作树：open 任务的分支 check 不报；如果建工作树失败，只删这次建的工作树、保留原有分支。
+  f.git(main,'branch','collab/' + two,older);
+  assert.deepEqual(JSON.parse(f.ok('check','--json')),{errors:[],warnings:[]});
+  const hook = path.join(main,'.git','hooks','post-checkout');
+  fs.writeFileSync(hook,'#!/bin/sh\nexit 1\n');
+  fs.chmodSync(hook,0o755);
+  f.no('claim',two,'--me','aa','--for','cc');
+  assert.ok(!fs.existsSync(f.loc('work',two)));
+  assert.equal(f.git(main,'rev-parse','--verify','refs/heads/collab/' + two),older,'不是这次建的分支不删');
+  fs.unlinkSync(hook);
+  f.assign(two,'cc');
+  assert.equal(f.json('board/tasks/' + two + '/claim.json').base,older);
+  assert.deepEqual(JSON.parse(f.ok('check','--json')),{errors:[],warnings:[]});
+  // 3. 遗留工作树里有未提交文件：拒绝，且不删文件。
+  f.git(main,'branch','collab/T-003',latest);
+  f.git(main,'worktree','add','--',f.loc('work/T-003'),'collab/T-003');
+  f.write('work/T-003/draft.txt','草稿');
+  assert.match(f.no('claim','T-003','--me','aa','--for','bb'),/worktree remove/);
+  assert.ok(!fs.existsSync(f.loc('board/tasks/T-003/claim.json')));
+  assert.equal(fs.readFileSync(f.loc('work/T-003/draft.txt'),'utf8'),'草稿');
+  fs.unlinkSync(f.loc('work/T-003/draft.txt'));
+  f.assign('T-003','bb');
+  assert.equal(f.json('board/tasks/T-003/claim.json').base,latest);
+  // 4. 未登记的目录、在其他工作树检出的分支、有外部提交的分支一律拒绝。
+  fs.mkdirSync(f.loc('work/T-004'));
+  assert.match(f.no('claim','T-004','--me','aa','--for','bb'),/未在 Git 里登记/);
+  fs.rmdirSync(f.loc('work/T-004'));
+  const elsewhere = path.join(f.dir,'elsewhere');
+  f.git(main,'branch','collab/T-004',latest);
+  f.git(main,'worktree','add','--',elsewhere,'collab/T-004');
+  assert.match(f.no('claim','T-004','--me','aa','--for','bb'),/已经存在/);
+  f.git(main,'worktree','remove','--',elsewhere);
+  const extra = f.git(main,...as,'commit-tree','HEAD^{tree}','-p','HEAD','-m','外部提交');
+  f.git(main,'update-ref','refs/heads/collab/T-004',extra);
+  assert.match(f.no('claim','T-004','--me','aa','--for','bb'),/已经存在/);
+  f.git(main,'branch','-D','collab/T-004');
+  // 5. 回滚清理失败（例如工作树被锁住删不掉）：不掩盖原错，提示重跑 claim 会接着用，解开后重跑确实能接着用。
+  fs.writeFileSync(hook,'#!/bin/sh\nprintf locked > "$(git rev-parse --git-dir)/locked"\nexit 1\n');
+  fs.chmodSync(hook,0o755);
+  assert.match(f.no('claim','T-004','--me','aa','--for','bb'),/领取没完成[\s\S]*接着用/);
+  assert.ok(!fs.existsSync(f.loc('board/tasks/T-004/claim.json')));
+  assert.equal(f.git(main,'rev-parse','--verify','refs/heads/collab/T-004'),latest,'工作树还在时不删分支');
+  fs.unlinkSync(hook);
+  f.git(main,'worktree','unlock',f.loc('work/T-004'));
+  f.assign('T-004','bb');
+  assert.equal(f.json('board/tasks/T-004/claim.json').base,latest);
+  f.ok('check');
+});
+test('已有 cancelled.json 且主分支已有任务提交只差记录时，管理员或人重跑 task cancel 同样被拒绝',t => {
+  const f = environment(t); f.init('lead','--manager','mgr'); f.add('x');
+  f.assign(one); const sha = f.commit(one,'x','x'); f.ready(one); f.approve(one);
+  const main = f.loc('main');
+  const as = ['-c','user.name=x','-c','user.email=x@x.invalid'];
+  const tree = f.git(main,'merge-tree','--write-tree','HEAD',sha).split('\n')[0];
+  const c = f.git(main,...as,'commit-tree',tree,'-p','HEAD','-m','T-001：任务','-m','Collab-Task: T-001\nCollab-Head: ' + sha + '\nCollab-Merged-By: aa');
+  f.git(main,'merge','--ff-only','-q',c);
+  f.writeJson('board/tasks/' + one + '/cancelled.json',{task:one,by:'aa',at:new Date().toISOString()});
+  assert.match(f.no('task','cancel',one,'--me','mgr'),/补上记录/);
+  assert.match(f.no('task','cancel',one,'--me','human'),/补上记录/);
+  assert.ok(fs.existsSync(f.loc('work',one)),'被拒绝后工作树没被删掉');
+  assert.match(f.ok('merge',one,'--me','aa'),/已合并 T-001/);
+  assert.equal(f.json('board/tasks/' + one + '/merged.json').commit,c);
+});
+test('主分支已有任务提交只差记录时，progress --state ready 在跑检查命令前直接拒绝',t => {
+  const f = environment(t);
+  const check = 'node -e "require(\'fs\').writeFileSync(\'check-ran.txt\',\'yes\');process.exit(1)"';
+  f.init('lead','--check',check); f.add('x'); f.assign(one);
+  const sha = f.commit(one,'x','x');
+  const main = f.loc('main');
+  const as = ['-c','user.name=x','-c','user.email=x@x.invalid'];
+  const tree = f.git(main,'merge-tree','--write-tree','HEAD',sha).split('\n')[0];
+  const c = f.git(main,...as,'commit-tree',tree,'-p','HEAD','-m','T-001：任务','-m','Collab-Task: T-001\nCollab-Head: ' + sha + '\nCollab-Merged-By: aa');
+  f.git(main,'merge','--ff-only','-q',c);
+  const err = f.no('progress',one,'--me','bb','--state','ready','--summary','x');
+  assert.match(err,/补上记录/);
+  assert.doesNotMatch(err,/检查命令失败/);
+  assert.ok(!fs.existsSync(f.loc('work',one,'check-ran.txt')),'没有跑检查命令');
+  f.write('work/' + one + '/dirty','d');
+  assert.match(f.no('progress',one,'--me','bb','--state','ready','--summary','x'),/补上记录/,'在检查交付状态之前先拒绝');
 });
 test('快进主分支：不覆盖 main 里被忽略的文件，不按分支设置压缩，不跑 post-merge 钩子，快进后核对主分支',t => {
   const f = environment(t); f.init();
