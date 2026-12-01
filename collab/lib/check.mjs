@@ -55,7 +55,7 @@ export function check(root) {
   if (lock) {
     if (lock.action === 'recover') error('board/locks/merge.json','锁的用途不对：recover 只能出现在清理标记 recover-*.json 里');
     if (!alive(lock.pid)) warn('board/locks/merge.json','持锁进程已退出，下次有人拿锁时会自动清理');
-    else if (Date.now() - Date.parse(lock.at) > 1800000) warn('board/locks/merge.json','锁已拿了超过 30 分钟，确认没人在用后由人或管理员运行 unlock');
+    else if (Date.now() - Date.parse(lock.at) > 1800000) warn('board/locks/merge.json','锁已拿了超过 30 分钟。命令卡住了就先结束它，再由人或管理员运行 unlock；进程号 ' + lock.pid + ' 已经被别的程序占着（当初的命令早就退出了）时运行 unlock --pid ' + lock.pid);
   }
   for (const [rel,marker] of markers) {
     if (!marker) continue;
