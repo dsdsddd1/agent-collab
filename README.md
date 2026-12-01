@@ -25,6 +25,12 @@ Node.js 20 以上，git 2.38 以上。Windows、macOS、Linux 都可以。日常
 
 ## 开始
 
+先把本工具下载到本地，放在哪里都行（下面例子里是 `D:\tools\agent-collab`）：
+
+```
+git clone https://github.com/dsdsddd1/agent-collab.git D:/tools/agent-collab
+```
+
 推荐让一个 Agent 当**管理员**：它替你建团队文件夹、生成开工提示、盯着进度、清理残留，有事再转告你。它自己不写代码、不领任务、不审查、不合并。
 
 ### 方式一：让管理员来搭（推荐）
@@ -33,12 +39,12 @@ Node.js 20 以上，git 2.38 以上。Windows、macOS、Linux 都可以。日常
 
    ```
    你是一个多 Agent 协作团队的管理员，编号 mgr。
-   协作工具在 D:\t3\agent-collab，先读它的 README.md 和 collab/PROTOCOL.md。
+   协作工具在 D:\tools\agent-collab，先读它的 README.md 和 collab/PROTOCOL.md。
    请在 D:\work 下建团队文件夹 myproj-team：
    - 模式：主控模式，主控 claude-1，成员 claude-1、codex-1、gemini-1
    - 仓库：D:\work\myproj
    - 检查命令：npm ci && npm test
-   建法：node D:/t3/agent-collab/collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --manager mgr --repo D:/work/myproj --check "npm ci && npm test"
+   建法：node D:/tools/agent-collab/collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --manager mgr --repo D:/work/myproj --check "npm ci && npm test"
    建好后把每个成员的开工提示原样交给我，然后按团队文件夹里 AGENTS.md 的「管理员」一节照看团队。
    ```
 
@@ -53,7 +59,7 @@ Node.js 20 以上，git 2.38 以上。Windows、macOS、Linux 都可以。日常
 
 ### 方式二：自己搭
 
-1. 在本工具的文件夹（`D:\t3\agent-collab`）里运行，路径换成你自己的：
+1. 在本工具的文件夹（`D:\tools\agent-collab`）里运行，路径换成你自己的：
 
    ```
    node collab/cli.mjs init D:/work/myproj-team --mode lead --lead claude-1 --members claude-1,codex-1,gemini-1 --repo D:/work/myproj --check "npm ci && npm test"
