@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { alive, command, describe, entries, hasCode, now, read, refuse, Refusal, save, Taken } from './files.mjs';
+import { alive, command, describe, entries, hasCode, now, read, refuse, save, Taken } from './files.mjs';
 import { invoke, pathKey, worktrees } from './git.mjs';
 import { issues } from './schema.mjs';
 /** @typedef {import('./board.mjs').Board} Board */
@@ -60,7 +60,7 @@ export const hostId = (() => {
   try { space = '/' + fs.readlinkSync('/proc/self/ns/pid'); } catch {}
   return os.hostname() + '/' + process.platform + space;
 })();
-/** 本进程的实例标识。Windows、macOS 用进程启动那一刻的时间（和系统记下的进程创建时间是同一时刻取的，之后校时不影响）。 */
+/** 本进程的实例标识。Windows、macOS 用 Node 启动完成的时刻：同一个进程的系统创建时间一定不晚于它，进程号换给别的程序后创建时间一定晚于它。 */
 const instance = (process.platform === 'linux' ? linuxId(process.pid) : null) ?? 'time:' + Math.round(performance.timeOrigin);
 /** 进程的启动时间（毫秒），查不到返回 null。只在人工接管时用，慢一点没关系。 @param {number} pid */
 function startTime(pid) {
@@ -84,9 +84,11 @@ function sameInstance(pid,id) {
     return current === null ? null : current === id;
   }
   if (id.startsWith('time:')) {
-    // 各平台查到的启动时间精度不同（ps 只到秒），留五秒余量；余量只会让人多结束一次进程，不会误拆活锁。
+    // 同一个进程：系统记下的创建时间一定早于 Node 启动完成时取的 timeOrigin，Node 启动再慢也一样。
+    // 进程号换给了别的程序：新进程是原来那个命令退出之后才创建的，一定晚于原来的 timeOrigin。
+    // 只有明显更晚（留一秒余量：ps 只精确到秒）才算换了进程；拿不准就当同一个，不接管。
     const started = startTime(pid);
-    return started === null ? null : Math.abs(started - Number(id.slice(5))) <= 5000;
+    return started === null ? null : started <= Number(id.slice(5)) + 1000;
   }
   return null;
 }
@@ -132,7 +134,7 @@ function markers(b) {
     const file = path.join(dir,name);
     let data;
     try { data = readLock(file); }
-    catch (error) { if (!(error instanceof Refusal)) throw error; data = {unreadable:describe(error)}; }
+    catch (error) { data = {unreadable:'读不了 board/locks/' + name + '：' + describe(error)}; }
     return {file,rel:'board/locks/' + name,data};
   }).filter(m => m.data);
 }
@@ -171,20 +173,23 @@ function frozen(b) {
   }
   return found.length > 0;
 }
-/** git 自己的锁文件：git 正在改主分支时会建它们。 @param {Board} b */
-function gitBusy(b) {
+/** 合并的锁（或看不出用途的坏锁）要清之前，先看 git 是不是还在改主分支：持锁的命令被强行结束时，它启动的 git 可能还在跑。
+ * git 正在改主分支时会建 index.lock、HEAD.lock 或主分支的 .lock。还在就返回要等的原因，没有返回 null。
+ * 自动清理和人工 unlock 都用它。 @param {Board} b @param {any} lock @returns {string|null} */
+function gitBusy(b,lock) {
+  if (!lock.broken && lock.action !== 'merge') return null;
   const dir = path.join(b.main,'.git');
-  return ['index.lock','HEAD.lock','refs/heads/' + b.team.main_branch + '.lock'].map(name => path.join(dir,name)).filter(file => fs.existsSync(file));
+  const busy = ['index.lock','HEAD.lock','refs/heads/' + b.team.main_branch + '.lock'].map(name => path.join(dir,name)).filter(file => fs.existsSync(file));
+  if (!busy.length) return null;
+  return (lock.broken ? '锁内容损坏' : '上次合并 ' + lock.task + ' 的命令已经不在了') + '，但 git 还在改主分支（' + busy.map(f => path.relative(b.root,f).split(path.sep).join('/')).join('、') + ' 还在），先不清这把锁。等 git 做完再试；如果确认没有 git 在运行，那是 git 自己的残留锁文件，请人检查 git -C main status 后删掉它再试';
 }
 /** 持锁进程已经不在了：立着自己的标记，删掉它留下的临时工作树和锁（只删读到的那一份）。
  * 合并的锁要先确认 git 没在改主分支：持锁的命令被强行结束时，它启动的 git 可能还在跑，几毫秒后才把主分支更新完。
  * 返回 null 表示处理过了；返回字符串表示现在不能清，要等。
  * @param {Board} b @param {string} who @param {any} lock @returns {string|null} */
 function recover(b,who,lock) {
-  if (lock.action === 'merge') {
-    const busy = gitBusy(b);
-    if (busy.length) return '上次合并 ' + lock.task + ' 的命令已经不在了，但 git 还在改主分支（' + busy.map(f => path.relative(b.root,f).split(path.sep).join('/')).join('、') + ' 还在）。如果确认没有 git 在运行，那是 git 自己的残留锁文件，请人检查 git -C main status 后删掉它再试';
-  }
+  const busy = gitBusy(b,lock);
+  if (busy) return busy;
   guarded(b,who,lock.task,() => {
     if (!same(readLock(lockFile(b)),lock)) return;
     console.error('提醒：上次 ' + lock.member + ' ' + actionName[lock.action] + ' ' + lock.task + ' 时被中途打断，现在清掉它留下的锁' + (lock.worktree ? '和临时目录' : '') + '。');
@@ -267,15 +272,16 @@ export function unlock(b,who,pid) {
     for (const m of markers(b).filter(m => m.rel !== own.rel)) {
       const why = blocker(m.data,'清理标记 ' + m.rel + ' ',pid,who);
       if (why) { blocked.push(why); continue; }
-      fs.rmSync(m.file,{force:true});
+      try { fs.rmSync(m.file,{force:true}); }
+      catch (error) { blocked.push('删不掉 ' + m.rel + '：' + describe(error)); continue; }
       parts.push('删除了' + (m.data.broken ? '内容损坏的 ' : '清理中断留下的 ') + m.rel);
     }
     /** @type {string|null} */
     let text = null;
     try { text = raw(lockFile(b)); }
-    catch (error) { if (!(error instanceof Refusal)) throw error; blocked.push(describe(error)); return; }
+    catch (error) { blocked.push('读不了 board/locks/merge.json：' + describe(error)); return; }
     const lock = parse(text);
-    const why = lock && blocker(lock,lock.broken ? '锁 ' : lock.member + ' ' + actionName[lock.action] + ' ' + lock.task + ' 时拿的锁',pid,who);
+    const why = lock && (blocker(lock,lock.broken ? '锁 ' : lock.member + ' ' + actionName[lock.action] + ' ' + lock.task + ' 时拿的锁',pid,who) ?? gitBusy(b,lock));
     // 锁还被人拿着时，合并临时目录可能就是它正在用的，一起留着。
     if (why) { blocked.push(why); return; }
     const temps = fs.existsSync(b.path('work')) ? entries(b.path('work')).filter(e => tempName.test(e.name)).map(e => 'work/' + e.name) : [];
@@ -286,9 +292,12 @@ export function unlock(b,who,pid) {
     for (const rel of temps) removeTemp(b,rel);
     if (temps.length) parts.push('删掉了合并临时目录');
     // 目录已经被删、Git 里还登记着的工作树（中途被打断留下的），清掉登记。
-    const before = worktrees(b.main).size;
-    invoke(b.main,['worktree','prune']);
-    if (worktrees(b.main).size < before) parts.push('清掉了目录已经不在的工作树登记');
+    const before = worktrees(b.main);
+    const pruned = invoke(b.main,['worktree','prune']);
+    if (pruned.status !== 0) { blocked.push('git worktree prune 失败：' + (pruned.stderr || pruned.stdout).trim()); return; }
+    const after = worktrees(b.main);
+    const gone = [...before.keys()].filter(key => !after.has(key)).length;
+    if (gone) parts.push('清掉了 ' + gone + ' 条目录已经不在的工作树登记');
   });
   if (parts.length) console.log('已' + parts.join('，'));
   if (blocked.length) refuse(blocked.join('\n'));

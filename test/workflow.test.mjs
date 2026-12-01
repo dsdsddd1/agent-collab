@@ -333,6 +333,8 @@ test('人和管理员解锁：持锁进程还在时不解，只有指明进程�
   assert.match(f.no('unlock','--me','human','--pid',String(process.pid)),/判断不了进程 [0-9]+ 是不是当初那个命令/,'锁里没有进程实例，判断不了就不接管');
   f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:'2000-01-01T00:00:00.000Z',instance:'time:' + Math.round(performance.timeOrigin)});
   assert.match(f.no('unlock','--me','human','--pid',String(process.pid)),/就是当初那个命令/,'按进程实例核对：时间看起来再早也不接管还在运行的原进程');
+  f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:new Date().toISOString(),instance:'time:' + (Math.round(performance.timeOrigin) + 6500)});
+  assert.match(f.no('unlock','--me','human','--pid',String(process.pid)),/就是当初那个命令/,'Node 启动得再慢，系统创建时间也不会晚于它：不当成换了进程');
   assert.ok(fs.existsSync(f.loc(rel)));
   f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:new Date().toISOString(),instance:'time:946684800000'});
   assert.match(f.ok('unlock','--me','human','--pid',String(process.pid)),/已解除/);
@@ -825,6 +827,8 @@ test('别的环境写的锁不当残留清；git 还在改主分支时不清合�
   f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:exited,worktree:null,at:new Date().toISOString()});
   const gitLock = f.loc('main/.git/index.lock');
   fs.writeFileSync(gitLock,'');
+  assert.match(f.no('unlock','--me','human'),/git 还在改主分支/,'人工解锁也要等 git 做完');
+  assert.ok(fs.existsSync(f.loc(rel)));
   const waiting = f.race('review',one,'--me','aa','--verdict','approve');
   await new Promise(done => setTimeout(done,1500));
   assert.ok(fs.existsSync(f.loc(rel)),'git 还在改主分支时不清合并锁');
