@@ -867,6 +867,17 @@ test('团队文件夹经过符号链接或目录联接时照常工作：路径�
   const draft = path.join(team,'board','drafts','aa','review.md');
   fs.mkdirSync(path.dirname(draft),{recursive:true});
   fs.writeFileSync(draft,'通过');
+  // 草稿区外指向草稿的文件链接：用它交审查意见可以，但链接和草稿原件都不删（Windows 没有建链接的权限时跳过）。
+  const outside = path.join(f.dir,'outside-review.md');
+  let linked = true;
+  try { fs.symlinkSync(draft,outside,'file'); }
+  catch (error) { if (/** @type {NodeJS.ErrnoException} */ (error).code !== 'EPERM') throw error; linked = false; }
+  if (linked) {
+    ok('review',one,'--me','aa','--verdict','changes','--file',outside);
+    assert.ok(fs.lstatSync(outside).isSymbolicLink(),'草稿区外的链接没被删');
+    assert.ok(fs.existsSync(draft),'链接指向的草稿也没被删');
+    fs.unlinkSync(outside);
+  }
   ok('review',one,'--me','aa','--verdict','approve','--file',draft);
   assert.ok(!fs.existsSync(draft),'草稿用完就删');
   assert.match(ok('merge',one,'--me','aa'),/已合并 T-001/);

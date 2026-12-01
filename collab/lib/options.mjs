@@ -67,15 +67,18 @@ export class Options {
     const file = path.resolve(this.need('file'));
     const stat = fs.statSync(file, {bigint:true});
     if (!stat.isFile()) refuse('--file 需要普通文件，请修正路径后重试');
-    // 是不是自己草稿区里的文件，两边都解析成真实路径再比：团队文件夹可能经过符号链接、目录联接或短文件名。
+    // 用完就删的只有自己草稿区里的普通文件。草稿区和文件所在的目录都解析成真实路径再比：团队文件夹可能经过
+    // 符号链接、目录联接或短文件名。文件本身不解析：它要是一个链接，删掉的会是链接本身（可能在草稿区外），所以链接一律不删。
     /** @param {string} p */
     const real = p => { try { return fs.realpathSync.native(p); } catch { try { return fs.realpathSync(p); } catch { return p; } } };
     const draft = real(b.path('board/drafts', me));
-    const rel = path.relative(draft, real(file));
-    const inside = rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel);
+    const where = () => path.join(real(path.dirname(file)), path.basename(file));
+    const plain = () => !!fs.lstatSync(file, {throwIfNoEntry:false})?.isFile();
+    const rel = path.relative(draft, where());
+    const inside = rel !== '' && rel !== '..' && !rel.startsWith('..' + path.sep) && !path.isAbsolute(rel) && plain();
     const text = read(file);
     return {text, done() {
-      if (!inside || real(file) !== path.join(draft, rel)) return;
+      if (!inside || where() !== path.join(draft, rel) || !plain()) return;
       const current = fs.statSync(file, {bigint:true});
       if (current.dev === stat.dev && current.ino === stat.ino && current.ctimeNs === stat.ctimeNs && read(file) === text) fs.unlinkSync(file);
     }};
