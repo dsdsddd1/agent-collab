@@ -63,6 +63,12 @@ const writeTemp = (file, text) => {
   fs.writeFileSync(temp, text, {encoding: 'utf8', flag: 'wx'});
   return temp;
 };
+/** 删临时文件。删不掉（Windows 上被杀毒软件之类的程序占着）不算失败：正式文件已经写好或者根本没写，
+ * 留下的临时文件 check 会报出来，稍后删掉就行。 @param {string} temp */
+function dropTemp(temp) {
+  try { fs.rmSync(temp, {force: true, maxRetries: 5, retryDelay: 100}); }
+  catch (error) { console.error('提醒：临时文件 ' + temp + ' 没删掉（' + describe(error) + '），不影响结果，稍后手动删掉即可'); }
+}
 /** @param {string} file */
 const taken = file => new Taken(file + ' 已存在，说明别人先写了，请运行 ' + command + 'status 后重试');
 /** 排他新建：先把完整内容写进临时文件，再用硬链接一次放到位；目标已存在就失败。
@@ -74,7 +80,7 @@ export function exclusive(file, text) {
   catch (error) {
     if (hasCode(error, 'EEXIST')) throw taken(file);
     refuse('无法在 ' + path.dirname(file) + ' 里排他新建文件（' + describe(error) + '）。团队文件夹要放在支持硬链接的本地磁盘上（NTFS、APFS、ext4 等），不支持 exFAT、FAT32 和部分网络盘');
-  } finally { fs.rmSync(temp, {force: true}); }
+  } finally { dropTemp(temp); }
 }
 /** @param {string} file @param {string} kind @param {any} data @param {boolean} [createOnly] */
 export function save(file, kind, data, createOnly = false) {
@@ -83,7 +89,7 @@ export function save(file, kind, data, createOnly = false) {
   if (createOnly) return exclusive(file, jsonText(data));
   const temp = writeTemp(file, jsonText(data));
   try { fs.renameSync(temp, file); }
-  finally { fs.rmSync(temp, {force: true}); }
+  finally { dropTemp(temp); }
 }
 /** @param {string} text */
 export function frontmatter(text) {

@@ -31,6 +31,18 @@
       "type": "integer",
       "minimum": 0
     },
-    "at": { "$ref": "common.schema.json#/$defs/time" }
+    "at": { "$ref": "common.schema.json#/$defs/time" },
+    "host": {
+      "description": "写锁的环境：机器名/系统（Linux 上再加进程号命名空间）。进程死活只能在同一个环境里判断，别的环境写的锁不会被当成残留清理。没有这一项的按本环境算。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "instance": {
+      "description": "持锁进程的实例标识（Linux：开机批次和启动 ticks；其他系统：进程启动时刻）。人工 unlock --pid 用它证明进程号已经换了一个进程。",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    }
   }
 }

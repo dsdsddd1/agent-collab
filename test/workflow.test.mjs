@@ -330,9 +330,11 @@ test('人和管理员解锁：持锁进程还在时不解，只有指明进程�
   assert.ok(fs.existsSync(f.loc(rel)),'没指明进程号就不解');
   assert.deepEqual(fs.readdirSync(f.loc('board/locks')).filter(n => n.startsWith('recover-')),[],'清理标记用完就删');
   f.no('unlock','--me','human','--pid','1');
-  assert.match(f.no('unlock','--me','human','--pid',String(process.pid)),/可能就是当初那个命令/,'进程在拿锁之前就启动了，不能接管');
+  assert.match(f.no('unlock','--me','human','--pid',String(process.pid)),/判断不了进程 [0-9]+ 是不是当初那个命令/,'锁里没有进程实例，判断不了就不接管');
+  f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:'2000-01-01T00:00:00.000Z',instance:'time:' + Math.round(performance.timeOrigin)});
+  assert.match(f.no('unlock','--me','human','--pid',String(process.pid)),/就是当初那个命令/,'按进程实例核对：时间看起来再早也不接管还在运行的原进程');
   assert.ok(fs.existsSync(f.loc(rel)));
-  f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:'2000-01-01T00:00:00.000Z'});
+  f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:process.pid,worktree:'work/.merge-T-001-7',at:new Date().toISOString(),instance:'time:946684800000'});
   assert.match(f.ok('unlock','--me','human','--pid',String(process.pid)),/已解除/);
   assert.ok(!fs.existsSync(f.loc(rel))); assert.ok(!fs.existsSync(f.loc('work/.merge-T-001-7')));
   assert.match(f.ok('unlock','--me','human'),/不用解/);
@@ -565,7 +567,7 @@ test('领取中断恢复：接着用干净的遗留分支和工作树，base 记
   assert.ok(JSON.parse(bad.stdout).errors.some(e => e.where === 'work/' + one && /领取被打断/.test(e.message) && /claim T-001/.test(e.message)));
   assert.ok(f.next('mgr').some(a => a.kind === 'problem' && a.task === one && a.command.includes('claim T-001 --me aa --for')));
   f.assign(one);
-  assert.equal(f.json('board/tasks/' + one + '/claim.json').base,older,'base 记成遗留分支当前指向的提交');
+  assert.equal(f.json('board/tasks/' + one + '/claim.json').base,latest,'base 记领取时主分支的提交，不是遗留分支的起点');
   assert.equal(f.git(f.loc('work',one),'rev-parse','HEAD'),older,'不移动遗留分支');
   assert.equal(f.git(f.loc('work',one),'config','--get','user.name'),'bb');
   assert.deepEqual(JSON.parse(f.ok('check','--json')),{errors:[],warnings:[]});
@@ -580,7 +582,7 @@ test('领取中断恢复：接着用干净的遗留分支和工作树，base 记
   assert.equal(f.git(main,'rev-parse','--verify','refs/heads/collab/' + two),older,'不是这次建的分支不删');
   fs.unlinkSync(hook);
   f.assign(two,'cc');
-  assert.equal(f.json('board/tasks/' + two + '/claim.json').base,older);
+  assert.equal(f.json('board/tasks/' + two + '/claim.json').base,latest);
   assert.deepEqual(JSON.parse(f.ok('check','--json')),{errors:[],warnings:[]});
   // 3. 遗留工作树里有未提交文件：拒绝，且不删文件。
   f.git(main,'branch','collab/T-003',latest);
@@ -797,7 +799,7 @@ test('清理标记每人一个：别人的标记立着时谁也拿不到锁、�
   // 清理标记的进程号被一个长期运行的无关程序占着：check 提醒，unlock 不指明不删，指明了能证明是重用才删。
   const reused = 'board/locks/recover-' + process.pid + '-0000abcd.json';
   const old = '2000-01-01T00:00:00.000Z';
-  f.writeJson(reused,{member:'aa',task:one,action:'recover',pid:process.pid,worktree:null,at:old});
+  f.writeJson(reused,{member:'aa',task:one,action:'recover',pid:process.pid,worktree:null,at:old,instance:'time:946684800000'});
   assert.ok(JSON.parse(f.raw('check','--json').stdout).warnings.some(w => w.where === reused && w.message.includes('--pid ' + process.pid)));
   assert.match(f.no('unlock','--me','human'),new RegExp('--pid ' + process.pid));
   // 同时还有一把进程号不同、进程已退出的残留锁：标记删不了，锁照样清掉。
@@ -808,4 +810,36 @@ test('清理标记每人一个：别人的标记立着时谁也拿不到锁、�
   assert.match(f.ok('unlock','--me','human','--pid',String(process.pid)),/recover-/);
   assert.deepEqual(locks(),[]);
   f.approve(one); f.merge(one); f.ok('check');
+});
+test('别的环境写的锁不当残留清；git 还在改主分支时不清合并锁；旧版 recover.json 也算清理标记；目录没了、登记还在的工作树能清掉',async t => {
+  const f = environment(t); f.init(); f.add('x'); f.add('y'); f.assign(one); f.commit(one,'x','x'); f.ready(one);
+  const rel = 'board/locks/merge.json';
+  const exited = Number(f.proc(process.execPath,['-p','process.pid']).stdout.trim());
+  // 另一个环境（比如 WSL 或容器）里的锁：这边查到进程不在也不能清。
+  f.writeJson(rel,{member:'aa',task:one,action:'review',pid:exited,worktree:null,at:new Date().toISOString(),host:'other-box/linux/pid:[1]'});
+  assert.match(f.no('review',one,'--me','aa','--verdict','approve'),/另一个环境/);
+  assert.match(f.no('unlock','--me','human'),/另一个环境/);
+  assert.ok(fs.existsSync(f.loc(rel)),'没有被当成残留删掉');
+  assert.ok(JSON.parse(f.raw('check','--json').stdout).warnings.some(w => w.where === rel && w.message.includes('另一个环境')));
+  // 合并的锁残留了，但 git 自己的 index.lock 还在：等它没了再清。
+  f.writeJson(rel,{member:'aa',task:one,action:'merge',pid:exited,worktree:null,at:new Date().toISOString()});
+  const gitLock = f.loc('main/.git/index.lock');
+  fs.writeFileSync(gitLock,'');
+  const waiting = f.race('review',one,'--me','aa','--verdict','approve');
+  await new Promise(done => setTimeout(done,1500));
+  assert.ok(fs.existsSync(f.loc(rel)),'git 还在改主分支时不清合并锁');
+  fs.unlinkSync(gitLock);
+  const result = /** @type {{code:number,out:string}} */ (await waiting);
+  assert.equal(result.code,0,result.out);
+  assert.ok(!fs.existsSync(f.loc(rel)));
+  // 旧版本留下的 board/locks/recover.json，进程已经不在：照样挡住拿锁，unlock 能清。
+  f.writeJson('board/locks/recover.json',{member:'aa',task:one,action:'recover',pid:exited,worktree:null,at:new Date().toISOString()});
+  assert.match(f.no('review',one,'--me','aa','--verdict','approve'),/recover\.json/);
+  assert.match(f.ok('unlock','--me','human'),/recover\.json/);
+  // 任务工作树的目录被删了、Git 里还登记着：取消时先清登记，check 干净。
+  f.assign(two);
+  fs.rmSync(f.loc('work',two),{recursive:true,force:true});
+  assert.match(f.ok('task','cancel',two,'--me','human'),/已取消/);
+  assert.ok(!f.git(f.loc('main'),'worktree','list').includes(two),'登记清掉了');
+  f.merge(one); f.ok('check');
 });

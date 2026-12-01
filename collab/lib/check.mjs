@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Board, automatic, consensus, messageName, noteName, reviewName, taskId, topicId } from './board.mjs';
 import { alive, describe, entries, frontmatter, jsonText, location, read } from './files.mjs';
-import { markerName } from './locks.mjs';
+import { hostId, markerName } from './locks.mjs';
 import { branch, dirty, invoke, outside, pathKey, published, verifyMain, worktrees } from './git.mjs';
 import { issues } from './schema.mjs';
 
@@ -52,14 +52,18 @@ export function check(root) {
   /** @type {[string,any][]} */
   const markers = locks.filter(e => e.isFile() && markerName.test(e.name)).map(e => ['board/locks/' + e.name,records.get('board/locks/' + e.name)]);
   const merging = lock && lock.action === 'merge' && alive(lock.pid) ? lock : null;
+  const elsewhere = (/** @type {any} */ l) => typeof l?.host === 'string' && l.host !== hostId;
+  const elsewhereText = (/** @type {any} */ l) => '是另一个环境（' + l.host + '）里的命令写的，这里（' + hostId + '）判断不了它还在不在。一个团队文件夹只能在一个环境里用，请到那个环境里运行 check 和 unlock';
   if (lock) {
     if (lock.action === 'recover') error('board/locks/merge.json','锁的用途不对：recover 只能出现在清理标记 recover-*.json 里');
-    if (!alive(lock.pid)) warn('board/locks/merge.json','持锁进程已退出，下次有人拿锁时会自动清理');
+    if (elsewhere(lock)) warn('board/locks/merge.json','锁' + elsewhereText(lock));
+    else if (!alive(lock.pid)) warn('board/locks/merge.json','持锁进程已退出，下次有人拿锁时会自动清理');
     else if (Date.now() - Date.parse(lock.at) > 1800000) warn('board/locks/merge.json','锁已拿了超过 30 分钟。命令卡住了就先结束它，再由人或管理员运行 unlock；进程号 ' + lock.pid + ' 已经被别的程序占着（当初的命令早就退出了）时运行 unlock --pid ' + lock.pid);
   }
   for (const [rel,marker] of markers) {
     if (!marker) continue;
     if (marker.action !== 'recover') error(rel,'清理标记的用途必须是 recover');
+    else if (elsewhere(marker)) warn(rel,'清理标记' + elsewhereText(marker));
     else if (!alive(marker.pid)) error(rel,'清理残留锁时被打断，确认没人在用后由人或管理员运行 unlock');
     else if (Date.now() - Date.parse(marker.at) > 600000) warn(rel,'清理标记立了超过 10 分钟，期间谁也拿不到锁。确认那个进程不是协作命令（进程号被别的程序重用了）后，由人或管理员运行 unlock --pid ' + marker.pid);
   }
@@ -201,6 +205,14 @@ export function check(root) {
     if (invoke(main,['rev-parse','--verify','--quiet','MERGE_HEAD']).status === 0) error('main','有没完成的 git 合并（协作工具不会留下这种状态），请人检查 git -C main status');
   });
   const claiming = lock && lock.action === 'claim' && alive(lock.pid) ? lock : null;
+  // 开头读锁和这里看工作树之间，可能刚好有人开始领取：报「领取被打断」之前再读一次锁和领取记录。
+  const claimStarted = (/** @type {string} */ id) => {
+    if (fs.existsSync(path.resolve(root,'board/tasks',id,'claim.json'))) return true;
+    try {
+      const l = JSON.parse(read(path.resolve(root,'board/locks/merge.json')));
+      return l.action === 'claim' && l.task === id && alive(l.pid);
+    } catch { return false; }
+  };
   const work = list('work');
   const known = new Set([pathKey(main)]);
   for (const [id,card] of cards) {
@@ -224,7 +236,7 @@ export function check(root) {
         if (branch(cwd) !== claim.branch) error(rel,'工作树当前分支不符');
         for (const name of outside(cwd,team.main_branch,card.paths)) error(rel,'改动越界：' + name);
       });
-    } else if ((exists || registered) && claiming?.task !== id) error(rel,'未领取任务有工作树（可能是上次领取被打断留下的）：重新运行 claim ' + id + ' 会接着用；不想要就请人删掉 work/' + id + ' 和分支 collab/' + id);
+    } else if ((exists || registered) && claiming?.task !== id && !claimStarted(id)) error(rel,'未领取任务有工作树（可能是上次领取被打断留下的）：重新运行 claim ' + id + ' 会接着用；不想要就请人删掉 work/' + id + ' 和分支 collab/' + id);
   }
   // 合并时跑检查用的临时工作树：只有持锁进程还在、而且就是锁里记的那一个时才算正常。
   const temp = merging?.worktree ?? null;

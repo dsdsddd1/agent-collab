@@ -66,7 +66,8 @@ export function statusText(s) {
   if (s.merge_lock?.broken) lines.push('锁：board/locks/merge.json 内容损坏，确认没人在用后由人或管理员运行 unlock');
   else if (s.merge_lock) lines.push('锁：' + who(s.merge_lock.member) + ' 正在' + actionName[s.merge_lock.action] + ' ' + s.merge_lock.task + '（' + s.merge_lock.at + ' 开始）');
   for (const m of s.recover_markers) {
-    if (m.broken) lines.push('清理标记：' + m.file + ' 内容损坏，确认没人在用后由人或管理员运行 unlock');
+    if (m.unreadable) lines.push('清理标记：' + m.file + ' 暂时读不了（' + m.unreadable + '）');
+    else if (m.broken) lines.push('清理标记：' + m.file + ' 内容损坏，确认没人在用后由人或管理员运行 unlock');
     else lines.push('清理标记：' + who(m.member) + ' 正在清理残留锁（' + m.file + '，进程 ' + m.pid + '，' + m.at + ' 开始），这时谁也拿不到锁；进程不在了就要人或管理员运行 unlock');
   }
   lines.push('', '任务：');

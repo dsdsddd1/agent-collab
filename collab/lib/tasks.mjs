@@ -76,14 +76,21 @@ export function verifyWork(b,t) {
  * branchAt 给了就删任务分支，但只在分支还指向这个提交时删（完整历史已留在 refs/collab/<任务号>）。
  * @param {Board} b @param {Task} t @param {string|null} branchAt */
 export function cleanup(b,t,branchAt) {
-  const ref = 'refs/heads/collab/' + t.id;
-  const trees = worktrees(b.main);
-  if (fs.existsSync(t.work) || trees.has(pathKey(t.work))) {
+  const ref = 'refs/heads/collab/' + t.id, key = pathKey(t.work);
+  let trees = worktrees(b.main);
+  if (trees.has(key) && !fs.existsSync(t.work)) {
+    // 目录已经被删、Git 里还登记着（上次删到一半被打断）：清掉这条登记。
+    invoke(b.main,['worktree','prune']);
+    trees = worktrees(b.main);
+    if (trees.has(key)) refuse('work/' + t.id + ' 目录已经不在，但 Git 里还登记着它，清不掉（可能被 git worktree lock 锁住了）。请人运行 git -C main worktree list 检查');
+  }
+  if (fs.existsSync(t.work) || trees.has(key)) {
     verifyWork(b,t);
     const left = dirty(t.work);
     if (left.length) refuse('work/' + t.id + ' 里还有未提交或未跟踪的文件：' + left.slice(0,20).join('、') + (left.length > 20 ? ' 等 ' + left.length + ' 项' : '') + '。请领取人提交或删掉后再运行一次');
     const ignored = git(t.work,'status','--porcelain=v1','-z','--ignored','--untracked-files=normal').split('\0').filter(r => r.startsWith('!! ')).map(r => r.slice(3));
     git(b.main,'-c','status.showUntrackedFiles=all','worktree','remove','--',t.work);
+    if (fs.existsSync(t.work) || worktrees(b.main).has(key)) refuse('work/' + t.id + ' 没删干净（目录或 Git 登记还在）。请人运行 git -C main worktree list 检查后再运行一次');
     if (ignored.length) console.log('提醒：删工作树时一起删掉了这些被 .gitignore 忽略的文件：' + ignored.slice(0,20).join('、') + (ignored.length > 20 ? ' 等 ' + ignored.length + ' 项' : ''));
   }
   if (!branchAt || invoke(b.main,['show-ref','--verify','--quiet',ref]).status !== 0) return;
@@ -135,7 +142,10 @@ function claimLocked(b,o,who) {
   const key = pathKey(t.work);
   const trees = worktrees(b.main);
   const branchExists = invoke(b.main,['show-ref','--verify','--quiet',ref]).status === 0;
-  let base;
+  // base 记领取时主分支的提交：补记录时只从这里往后找这个任务的合并提交，不会认到以前团队留下的同号提交。
+  // start 是任务分支的起点：新建的分支就是 base；接着用的遗留分支是它当前指向的提交（主分支上更早的一个提交）。
+  const base = head(b.main,mainRef);
+  let start = base;
   if (branchExists) {
     // 已有同名分支时，只有它没有主分支之外的提交、且没在别的工作树里检出，才接着用（上次领取被打断留下的）。
     if (invoke(b.main,['merge-base','--is-ancestor',ref,mainRef]).status !== 0) {
@@ -144,9 +154,7 @@ function claimLocked(b,o,who) {
     if ([...trees.entries()].some(([k,v]) => v === ref && k !== key)) {
       refuse('分支 ' + name + ' 已经存在，且已在 work/' + t.id + ' 以外的工作树里检出。请人检查 git -C main worktree list，处理后再领取');
     }
-    base = head(b.main,ref);
-  } else {
-    base = head(b.main,mainRef);
+    start = head(b.main,ref);
   }
   const registered = trees.has(key);
   const dirExists = fs.existsSync(t.work);
@@ -161,7 +169,7 @@ function claimLocked(b,o,who) {
     let clean = false;
     if (branchExists && trees.get(key) === ref && sameRepo &&
         curBranch?.status === 0 && curBranch.stdout.trim() === name &&
-        curHead?.status === 0 && curHead.stdout.trim() === base) {
+        curHead?.status === 0 && curHead.stdout.trim() === start) {
       try { clean = !dirty(t.work).length; } catch {}
     }
     if (clean) reuseWorktree = true;
@@ -187,13 +195,15 @@ function claimLocked(b,o,who) {
     // 领取记录最后排他写：写成功之前任务仍是 open，不会被 next 叫去开工。
     save(t.file('claim.json'),'claim',{task:t.id, member, by:who, branch:name, base, at:now()},true);
   } catch (error) {
+    // 领取记录已经写好就算领取成功了（成员可能已经开工），之后的错误只报出来，不再回滚。
+    if (fs.existsSync(t.file('claim.json'))) throw error;
     // 建到一半失败（比如项目的 post-checkout 钩子报错）时，只回滚这次建的。
     // 这时 claim.json 还没写，没人被告知去那里开工，这次建的工作树还停在起点上时只有检出的文件和钩子生成的东西，可以强删。
     let leftover = false;
     try {
       if (worktreeCreated && worktrees(b.main).get(key) === ref &&
           fs.lstatSync(t.work,{throwIfNoEntry:false})?.isDirectory() &&
-          invoke(t.work,['rev-parse','--verify','HEAD^{commit}']).stdout.trim() === base) {
+          invoke(t.work,['rev-parse','--verify','HEAD^{commit}']).stdout.trim() === start) {
         invoke(b.main,['worktree','remove','--force','--',t.work]);
         invoke(b.main,['worktree','prune']);
       }
@@ -201,7 +211,7 @@ function claimLocked(b,o,who) {
       if (worktreeCreated && !gone) leftover = true;
       if (branchCreated) {
         if (gone) {
-          if (invoke(b.main,['update-ref','-d',ref,base]).status !== 0) leftover = true;
+          if (invoke(b.main,['update-ref','-d',ref,start]).status !== 0) leftover = true;
         } else leftover = true;
       }
     } catch { leftover = true; }

@@ -18,7 +18,7 @@
     },
     "branch": { "$ref": "common.schema.json#/$defs/taskBranch" },
     "base": {
-      "description": "建分支时主分支的提交。",
+      "description": "领取时主分支的提交。补记录时只从这里往后找这个任务的合并提交。接着用遗留分支时，分支起点可能比它早。",
       "$ref": "common.schema.json#/$defs/sha"
     },
     "at": { "$ref": "common.schema.json#/$defs/time" }
