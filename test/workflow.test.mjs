@@ -847,3 +847,28 @@ test('别的环境写的锁不当残留清；git 还在改主分支时不清合�
   assert.ok(!f.git(f.loc('main'),'worktree','list').includes(two),'登记清掉了');
   f.merge(one); f.ok('check');
 });
+test('团队文件夹经过符号链接或目录联接时照常工作：路径比较先解析成真实路径',t => {
+  const f = environment(t);
+  // 在真实目录旁边建一个指向它的链接，团队从链接路径建、从链接路径用（macOS 的 /var、Windows 的短文件名同理）。
+  const real = path.join(f.dir,'real');
+  fs.mkdirSync(real);
+  const link = path.join(f.dir,'link');
+  fs.symlinkSync(real,link,process.platform === 'win32' ? 'junction' : 'dir');
+  const team = path.join(link,'team');
+  const run = (...args) => f.proc(process.execPath,[cli,'--team',team,...args]);
+  const ok = (...args) => { const r = run(...args); assert.equal(r.status,0,args.join(' ') + '\n' + r.stderr + r.stdout); return r.stdout; };
+  ok('init',team,'--mode','lead','--lead','aa','--members','aa,bb');
+  ok('task','add','--me','aa','--title','x','--goal','x','--paths','x','--accept','x');
+  ok('claim',one,'--me','aa','--for','bb');
+  fs.writeFileSync(path.join(team,'work',one,'x'),'x');
+  f.git(path.join(team,'work',one),'add','x'); f.git(path.join(team,'work',one),'commit','-qm','x');
+  ok('progress',one,'--me','bb','--state','ready','--summary','x');
+  // 从链接路径给出的草稿文件，用完照样删掉。
+  const draft = path.join(team,'board','drafts','aa','review.md');
+  fs.mkdirSync(path.dirname(draft),{recursive:true});
+  fs.writeFileSync(draft,'通过');
+  ok('review',one,'--me','aa','--verdict','approve','--file',draft);
+  assert.ok(!fs.existsSync(draft),'草稿用完就删');
+  assert.match(ok('merge',one,'--me','aa'),/已合并 T-001/);
+  assert.deepEqual(JSON.parse(ok('check','--json')),{errors:[],warnings:[]});
+});

@@ -55,9 +55,30 @@ export function outside(cwd, main, patterns) {
   const committed = nul(git(cwd, 'diff', '--name-only', '--no-renames', '-z', 'refs/heads/' + main + '...HEAD', '--'));
   return [...new Set([...committed, ...dirty(cwd)])].filter(name => !patterns.some(p => matches(p, name)));
 }
-/** @param {string} value */
+/** 解析成真实路径：符号链接、Windows 的目录联接、8.3 短文件名和 subst 盘都换成 git 报出来的那种写法。
+ * 系统自带的解析在个别虚拟盘上会失败，那就退回 Node 自己的解析。 @param {string} p */
+function real(p) {
+  try { return fs.realpathSync.native(p); }
+  catch { return fs.realpathSync(p); }
+}
+/** 比较路径用的键。git 报出来的路径是解析过的真实路径，自己拼的路径可能经过符号链接（macOS 的 /var、/tmp）
+ * 或短文件名（Windows 的 RUNNER~1），所以两边都先解析；路径还不存在时，解析存在的最长前缀再接上后面。
+ * 统一用 / 分隔，Windows 上不分大小写。 @param {string} value */
 export function pathKey(value) {
-  const p = path.resolve(value).split(path.sep).join('/');
+  let base = path.resolve(value);
+  /** @type {string[]} */
+  const rest = [];
+  let found = base;
+  while (true) {
+    try { found = real(base); break; }
+    catch {
+      const parent = path.dirname(base);
+      if (parent === base) { found = base; break; }
+      rest.unshift(path.basename(base));
+      base = parent;
+    }
+  }
+  const p = path.join(found,...rest).split(path.sep).join('/');
   return process.platform === 'win32' ? p.toLowerCase() : p;
 }
 /** 主工作区必须自己持有仓库，避免 Git 向上发现另一个仓库。
